@@ -2233,7 +2233,7 @@ void VulkanViewport::showAnimationFrame(int frame)
     if (!displayImages_.empty()) displayImages_.front().rgba = pixels;
     if (animTexture_ && animTexture_->dataSize() == pixels.size())
     {
-        if (scene_.lowContrast)
+        if (lowContrastEffective())
             giv::dimRgba(pixels.data(), static_cast<uint8_t*>(animTexture_->dataPointer()), pixels.size());
         else
             std::memcpy(animTexture_->dataPointer(), pixels.data(), pixels.size());
@@ -2450,7 +2450,7 @@ void VulkanViewport::recomputeDisplayImage()
         display.display.gamma = state.gamma;
         display.display.logScale = state.logScale;
     }
-    display.display.lowContrast = scene_.lowContrast;
+    display.display.lowContrast = lowContrastEffective();
     displayImages_ = {std::move(display)};
 }
 
@@ -3741,6 +3741,21 @@ void VulkanViewport::toggleForceOpaque()
     spdlog::info("Force Opaque set to {}", forceOpaque_);
     if (viewer_->viewParams) viewer_->viewParams->setForceOpaque(forceOpaque_);
     viewer_->request();
+}
+
+// View > Low Contrast: dims the image like a file's $low_contrast so overlaid
+// marks and contours stand out. Works on every image type (colour, gray,
+// raw samples, animations) and is applied on top of the file's own setting.
+void VulkanViewport::setLowContrast(bool on)
+{
+    if (userLowContrast_ == on) return;
+    userLowContrast_ = on;
+    spdlog::info("Low Contrast set to {}", on);
+    if (loadedImages_.empty() || splashMode_) return;
+    recomputeDisplayImage();
+    QString error;
+    if (!applyDisplayImage(&error))
+        spdlog::error("Failed to apply low contrast: {}", error.toStdString());
 }
 
 void VulkanViewport::toggleShowPixelGrid()

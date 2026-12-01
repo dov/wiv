@@ -10,6 +10,7 @@
 - Contrast panel: a Log scale checkbox lifts dark detail; it is remembered per file.
 
 ### Viewer
+- View > Low Contrast (`D`) dims any image, colour or gray, so overlaid marks and contours stand out; it is remembered between sessions and adds to a file's own `$low_contrast`.
 - The Image Info dock shows the full metadata of scientific files: every DICOM tag (named, grouped, with sequences, UID names and character-set decoding), the NIfTI-1 header with its orientation, every FITS header card, the `.npy` header, and the attributes of HDF5 datasets and netCDF variables. Combined with the filter box, a long header is easy to search.
 - The Image Info dock has a filter box: type part of a key or value (or a section name such as EXIF) to narrow long property lists.
 - File > Save Raw Data... (Ctrl+Shift+S) writes the original 8/16-bit or float samples of grayscale, FITS, DICOM, HDF5, netCDF, NIfTI and `.npy` images as TIFF or `.npy`, either the current slice or the whole volume.

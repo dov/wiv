@@ -558,6 +558,7 @@ Defaults. Nearly all can be rebound in Edit > Preferences > Keyboard.
 | <kbd>l</kbd>, <kbd>r</kbd> | Rotate left / right (90 degrees) |
 | <kbd>g</kbd> | Pixel grid |
 | <kbd>a</kbd> | Force opaque (ignore alpha) |
+| <kbd>d</kbd> | Low contrast (dim the image so overlays stand out) |
 | <kbd>b</kbd> | Balloon tooltips |
 | <kbd>m</kbd> | Show/hide marks |
 | <kbd>o</kbd> | Mark browser |
