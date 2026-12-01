@@ -72,6 +72,14 @@ MarkTreeView::MarkTreeView(VulkanViewport* viewport, QWidget* parent) : QWidget(
     layout->addWidget(tree_);
 
     connect(tree_, &QTreeWidget::itemChanged, this, &MarkTreeView::onItemChanged);
+    // Folding a node folds its whole subtree, so reopening it shows the subgroups still folded.
+    // (giv has no such behavior; it only calls expand_all when building the tree.)
+    connect(tree_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) {
+        if (collapsingSubtree_) return;
+        collapsingSubtree_ = true;
+        collapseDescendants(item);
+        collapsingSubtree_ = false;
+    });
 }
 
 void MarkTreeView::rebuildFromScene()
@@ -205,6 +213,16 @@ void MarkTreeView::onItemChanged(QTreeWidgetItem* item, int column)
 
     auto* node = static_cast<Node*>(item->data(0, Qt::UserRole).value<void*>());
     if (node) viewport_->setDatasetsVisible(node->datasetIndices, checked);
+}
+
+void MarkTreeView::collapseDescendants(QTreeWidgetItem* item)
+{
+    for (int i = 0; i < item->childCount(); ++i)
+    {
+        QTreeWidgetItem* child = item->child(i);
+        collapseDescendants(child);
+        child->setExpanded(false);
+    }
 }
 
 void MarkTreeView::setSubtreeChecked(QTreeWidgetItem* item, bool checked)

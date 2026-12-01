@@ -64,6 +64,8 @@ private:
     int fittedPathWidth_ = 0;
     void onItemChanged(QTreeWidgetItem* item, int column);
     void setSubtreeChecked(QTreeWidgetItem* item, bool checked);
+    void collapseDescendants(QTreeWidgetItem* item);
+    bool collapsingSubtree_ = false; // guards against re-entering from our own collapse calls
 };
 
 } // namespace givqt
