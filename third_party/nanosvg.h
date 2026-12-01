@@ -899,6 +899,20 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
 	}
 	sl = sqrtf(sw*sw + sh*sh) / sqrtf(2.0f);
 
+	// In objectBoundingBox units a unit-less number is a fraction of the
+	// bounding box (x2="1" == 100%); stock nanosvg treats it as user units.
+	if (data->units == NSVG_OBJECT_SPACE) {
+		NSVGcoordinate* cs[4];
+		int k, n = 0;
+		if (data->type == NSVG_PAINT_LINEAR_GRADIENT) {
+			cs[n++] = &data->linear.x1; cs[n++] = &data->linear.y1; cs[n++] = &data->linear.x2; cs[n++] = &data->linear.y2;
+		} else {
+			cs[n++] = &data->radial.cx; cs[n++] = &data->radial.cy; cs[n++] = &data->radial.r;
+		}
+		for (k = 0; k < n; k++)
+			if (cs[k]->units == NSVG_UNITS_USER) { cs[k]->value *= 100.0f; cs[k]->units = NSVG_UNITS_PERCENT; }
+	}
+
 	if (data->type == NSVG_PAINT_LINEAR_GRADIENT) {
 		float x1, y1, x2, y2, dx, dy;
 		x1 = nsvg__convertToPixels(p, data->linear.x1, ox, sw);
