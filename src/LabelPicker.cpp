@@ -4,7 +4,9 @@
 
 #include "OffscreenTarget.h"
 
+#include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace giv
 {
@@ -122,10 +124,11 @@ void LabelPicker::setEnabled(bool enabled)
     switch_->setAllChildren(enabled);
 }
 
-int LabelPicker::pick(vsg::Viewer* viewer, int32_t x, int32_t y)
+int LabelPicker::pick(vsg::Viewer* viewer, int32_t x, int32_t y, int radius)
 {
     if (!captureImage_ || x < 0 || y < 0 || static_cast<uint32_t>(x) >= extent_.width || static_cast<uint32_t>(y) >= extent_.height)
         return -1;
+    radius = std::max(radius, 0);
 
     constexpr uint64_t waitTimeout = 1000000000; // 1 second
     viewer->waitForFences(0, waitTimeout);
@@ -136,18 +139,40 @@ int LabelPicker::pick(vsg::Viewer* viewer, int32_t x, int32_t y)
 
     auto deviceMemory = captureImage_->getDeviceMemory(device_->deviceID);
 
-    void* mapped = nullptr;
-    VkDeviceSize offset = layout.offset + static_cast<VkDeviceSize>(y) * layout.rowPitch + static_cast<VkDeviceSize>(x) * 4;
-    // Map just the one pixel we need rather than the whole image.
-    deviceMemory->map(offset, 4, 0, &mapped);
-    uint8_t rgba[4];
-    std::memcpy(rgba, mapped, 4);
-    deviceMemory->unmap();
+    // Search window, clamped to the image.
+    const int32_t x0 = std::max(x - radius, 0);
+    const int32_t y0 = std::max(y - radius, 0);
+    const int32_t x1 = std::min(x + radius, static_cast<int32_t>(extent_.width) - 1);
+    const int32_t y1 = std::min(y + radius, static_cast<int32_t>(extent_.height) - 1);
 
-    // Inverse of labelColorFor() / giv's GivPainterAgg::label_to_color:
-    // id+1 packed big-endian into RGB.
-    uint32_t v = (static_cast<uint32_t>(rgba[0]) << 16) | (static_cast<uint32_t>(rgba[1]) << 8) | static_cast<uint32_t>(rgba[2]);
-    return static_cast<int>(v) - 1;
+    // Map just the rows of the window rather than the whole image.
+    const VkDeviceSize rowOffset = layout.offset + static_cast<VkDeviceSize>(y0) * layout.rowPitch;
+    const VkDeviceSize mapSize = static_cast<VkDeviceSize>(y1 - y0) * layout.rowPitch + static_cast<VkDeviceSize>(x1 + 1) * 4;
+    void* mapped = nullptr;
+    deviceMemory->map(rowOffset, mapSize, 0, &mapped);
+    const auto* base = static_cast<const uint8_t*>(mapped);
+
+    int best = -1;
+    int bestDist2 = std::numeric_limits<int>::max();
+    for (int32_t py = y0; py <= y1; ++py)
+    {
+        for (int32_t px = x0; px <= x1; ++px)
+        {
+            const uint8_t* rgba = base + static_cast<VkDeviceSize>(py - y0) * layout.rowPitch + static_cast<VkDeviceSize>(px) * 4;
+            // Inverse of labelColorFor() / giv's GivPainterAgg::label_to_color:
+            // id+1 packed big-endian into RGB.
+            const int id = static_cast<int>((static_cast<uint32_t>(rgba[0]) << 16) | (static_cast<uint32_t>(rgba[1]) << 8) | static_cast<uint32_t>(rgba[2])) - 1;
+            if (id < 0) continue;
+            const int dist2 = (px - x) * (px - x) + (py - y) * (py - y);
+            if (dist2 < bestDist2 || (dist2 == bestDist2 && id > best))
+            {
+                bestDist2 = dist2;
+                best = id;
+            }
+        }
+    }
+    deviceMemory->unmap();
+    return best;
 }
 
 } // namespace giv

@@ -46,7 +46,12 @@ public:
     // reads back *this* frame's label render only after it has already been
     // presented, the picked value lags the mouse's true position by one
     // frame - imperceptible at interactive frame rates for a hover tooltip.
-    int pick(vsg::Viewer* viewer, int32_t x, int32_t y);
+    //
+    // `radius` widens the lookup to the (2*radius+1)^2 pixel square around
+    // (x,y) (default 3, i.e. 7x7) and returns the dataset nearest the centre
+    // (ties go to the higher index), so small marks and thin lines are easy
+    // to hit. 0 reads just the one pixel.
+    int pick(vsg::Viewer* viewer, int32_t x, int32_t y, int radius = 3);
 
     // Keeps the off-screen target's size matching the window; call once per
     // frame (cheap no-op when the extent hasn't changed). Re-invokes
