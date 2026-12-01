@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Dov Grobgeld
 #include "BalloonController.h"
 
+#include <QCursor>
 #include <QLabel>
 #include <QPoint>
+#include <QRect>
 #include <QString>
 #include <QWindow>
 
@@ -70,6 +72,15 @@ void BalloonController::update(vsg::Viewer* viewer)
     picker_->setEnabled(enabled_);
 
     if (!enabled_ || !haveMouse_)
+    {
+        label_->hide();
+        return;
+    }
+
+    // Pop down when the window lost focus, or when the cursor has left the
+    // canvas (the last MoveEvent position goes stale once the mouse exits,
+    // so ask Qt for the live cursor position instead).
+    if (!originWindow_->isActive() || !QRect(QPoint(0, 0), originWindow_->size()).contains(originWindow_->mapFromGlobal(QCursor::pos())))
     {
         label_->hide();
         return;
