@@ -215,6 +215,10 @@ VulkanViewport::VulkanViewport(QWidget* parent) : QWidget(parent)
     // when Alt is held, which vsgQt::Window ignores (it would report every
     // such event as scroll-up), so intercept it before vsgQt sees it.
     window_->installEventFilter(this);
+    // Same reason: losing focus (e.g. to another application) renders no frame.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow*) {
+        if (!window_->isActive()) balloonLabel_->hide();
+    });
 #ifdef _WIN32
     // The window is created as a decorated top-level and only later embedded
     // via createWindowContainer(); on Windows the leftover frame margins offset
@@ -1509,6 +1513,11 @@ bool VulkanViewport::eventFilter(QObject* watched, QEvent* event)
     {
         switch (event->type())
         {
+        case QEvent::Leave:
+            // Rendering is on demand, so no frame follows the cursor leaving
+            // and BalloonController::update() never gets to hide the popup.
+            balloonLabel_->hide();
+            break;
         case QEvent::Wheel: {
             auto* we = static_cast<QWheelEvent*>(event);
             if (we->modifiers() & Qt::AltModifier)
