@@ -624,6 +624,11 @@ void MainWindow::buildMenus()
     forceOpaqueAction_->setCheckable(true);
     forceOpaqueAction_->setShortcut(QKeySequence("A"));
 
+    lowContrastAction_ = viewMenu->addAction("Low Contrast", this, [this](bool on) { viewport_->setLowContrast(on); });
+    lowContrastAction_->setCheckable(true);
+    lowContrastAction_->setShortcut(QKeySequence("D")); // Dim
+    lowContrastAction_->setToolTip("Dim the image so overlaid marks and contours stand out");
+
     // Convert images with an embedded (non-sRGB) ICC profile to sRGB. Remembered; reloads the images.
     applyIccAction_ = viewMenu->addAction("Apply Embedded ICC Profile");
     applyIccAction_->setCheckable(true);
@@ -787,6 +792,7 @@ void MainWindow::buildMenus()
             {verticalFlipAction_, "verticalFlip"},     {verticalZoomLockAction_, "verticalZoomLock"},
             {colorMapBarAction_, "colorMapBar"},       {showMarksAction_, "showMarks"},
             {applyIccAction_, "applyIcc"},
+            {lowContrastAction_, "lowContrast"},
         };
         QSettings settings(QSettings::IniFormat, QSettings::UserScope, "wiv", "wiv");
         for (const auto& [action, key] : sticky)
@@ -982,7 +988,7 @@ void MainWindow::buildMenus()
 
     // Every other checkable View item, and the dock toggles, say what they did.
     // (Force Opaque, Measure, Count Marks and Transparency Background already do.)
-    for (QAction* a : {menuBarAction_, thumbnailStripAction_, balloonAction_, applyIccAction_, pixelGridAction_, subPixelAction_,
+    for (QAction* a : {menuBarAction_, thumbnailStripAction_, balloonAction_, lowContrastAction_, applyIccAction_, pixelGridAction_, subPixelAction_,
                        horizontalFlipAction_, verticalFlipAction_, verticalZoomLockAction_, showImageAction_, colorMapBarAction_,
                        showMarksAction_, autoFitAction_, rememberViewAction_, autoContrastAction_, autoReloadAction_})
         reportToggle(a);

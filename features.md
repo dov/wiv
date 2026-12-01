@@ -248,7 +248,7 @@ Stored in `state.db` (SQLite, WAL mode) next to `wiv.ini` (e.g.
 - Ellipses (`e x y w h angle`) follow giv: full width/height, angle in radians, positive = clockwise on screen.
 - Lines are drawn as capsules: round joins, caps per `$line_cap`, analytic anti-aliased edges, translucent overlaps blend once (SVG strokes keep plain rectangles).
 - SVG gradient fills and strokes are rasterized (nanosvgrast, up to 4x oversampled) and drawn as textured sprites.
-- Parsed but ignored: `$marks_file $low_contrast $hflip/$vflip`
+- Parsed but ignored: `$marks_file $hflip/$vflip`
   (and `no*`), `$pixelsize`.
 - Marks: circle, filled circle, square, filled square (+ others per parser).
 - Lines: width, dash patterns (multi-value patterns), caps, arrows.

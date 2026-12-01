@@ -236,6 +236,11 @@ public:
     void toggleForceOpaque();
     bool forceOpaque() const { return forceOpaque_; }
 
+    // View > Low Contrast: dim the image (any type) so overlays stand out; in
+    // addition to a file's own $low_contrast.
+    void setLowContrast(bool on);
+    bool lowContrast() const { return userLowContrast_; }
+
     // What shows behind translucent pixels of a raster image or an SVG (a
     // .giv/.marks file keeps giv's convention: the Preferences color, white by
     // default, or its own $background). Takes effect immediately.
@@ -544,6 +549,8 @@ private:
     bool lastColormapEnabled_ = false;
     bool globalShowMarks_ = true;
     bool forceOpaque_ = false;
+    bool userLowContrast_ = false;
+    bool lowContrastEffective() const { return userLowContrast_ || scene_.lowContrast; }
     TransparencyBackground transparencyBackground_ = TransparencyBackground::Checkerboard;
     QColor preferencesBackground_ = Qt::white;
     QColor marginColor_; // invalid = automatic
