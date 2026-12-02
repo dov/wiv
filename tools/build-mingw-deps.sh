@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Dov Grobgeld
 # Builds the libraries that Fedora doesn't package for MinGW - vsg,
 # vsgXchange, spdlog and the optional image codecs (LibRaw, libde265/libheif,
-# libjxl, HDF5) - and installs them into $MINGW_DEPS_PREFIX
+# libjxl, HDF5, GDCM) - and installs them into $MINGW_DEPS_PREFIX
 # (default /usr/local/mingw64, same prefix giv uses). Run once, after
 # `sudo ./install-mingw-deps.sh`.
 #
@@ -26,6 +26,7 @@ LIBHEIF_TAG=${LIBHEIF_TAG:-v1.19.5}
 LIBJXL_TAG=${LIBJXL_TAG:-v0.11.1}
 AOM_TAG=${AOM_TAG:-v3.11.0}
 HDF5_TAG=${HDF5_TAG:-hdf5_1.14.6}
+GDCM_TAG=${GDCM_TAG:-v3.0.24}
 SYSROOT=/usr/x86_64-w64-mingw32/sys-root/mingw
 
 mkdir -p "$SRC" "$MINGW_DEPS_PREFIX"
@@ -122,4 +123,16 @@ build hdf5 -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DHDF5_BUILD_EXAMPLES=OFF 
   -DHDF5_ENABLE_Z_LIB_SUPPORT=ON -DHDF5_ENABLE_SZIP_SUPPORT=OFF \
   -DHDF5_ENABLE_PARALLEL=OFF -DHDF5_ENABLE_THREADSAFE=OFF
 
-echo "Installed vsg, vsgXchange, spdlog and image codecs and HDF5 into $MINGW_DEPS_PREFIX"
+# GDCM (DICOM plugin; library only, with its bundled codecs: JPEG, JPEG-LS, JPEG 2000, RLE).
+fetch GDCM https://github.com/malaterre/GDCM.git "$GDCM_TAG"
+# mec_mr3_io.c only knows MSVC as a Windows compiler: it calls posix_memalign and iconv, which MinGW lacks
+# in the form it wants. Treat MinGW like MSVC there (idempotent).
+sed -i -e 's/^#if defined(_MSC_VER) || defined(__OpenBSD__)$/#if defined(_MSC_VER) || defined(__MINGW32__) || defined(__OpenBSD__)/' \
+  -e 's/^#ifdef _MSC_VER$/#if defined(_MSC_VER) || defined(__MINGW32__)/' \
+  "$SRC/GDCM/Utilities/gdcmext/mec_mr3_io.c"
+build GDCM -DGDCM_BUILD_SHARED_LIBS=ON -DGDCM_BUILD_TESTING=OFF -DGDCM_BUILD_EXAMPLES=OFF \
+  -DGDCM_BUILD_APPLICATIONS=OFF -DGDCM_BUILD_DOCBOOK_MANPAGES=OFF -DGDCM_DOCUMENTATION=OFF \
+  -DGDCM_WRAP_PYTHON=OFF -DGDCM_WRAP_CSHARP=OFF -DGDCM_WRAP_JAVA=OFF -DGDCM_WRAP_PHP=OFF \
+  -DGDCM_USE_VTK=OFF -DGDCM_USE_SYSTEM_OPENSSL=OFF -DGDCM_USE_SYSTEM_UUID=OFF
+
+echo "Installed vsg, vsgXchange, spdlog, image codecs, HDF5 and GDCM into $MINGW_DEPS_PREFIX"
