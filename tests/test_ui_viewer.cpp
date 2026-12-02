@@ -223,10 +223,17 @@ TEST_F(UIViewer, DockTogglesFollowActions)
     ASSERT_TRUE(ui.loadGivText(kRedSquare));
     auto* dock = ui.window()->findChild<QDockWidget*>("MarkBrowserDock");
     ASSERT_NE(dock, nullptr);
-    ASSERT_TRUE(ui.trigger("MarkBrowser", true));
+    // The dock toggles live in View > Docks, which is not part of the rebindable (triggerable) actions.
+    QAction* toggle = dock->toggleViewAction();
+    toggle->setChecked(false);
+    toggle->trigger();
+    ui.pump(100);
     EXPECT_TRUE(dock->isVisible());
-    ASSERT_TRUE(ui.trigger("MarkBrowser", false));
+    EXPECT_TRUE(toggle->isChecked());
+    toggle->trigger();
+    ui.pump(100);
     EXPECT_FALSE(dock->isVisible());
+    EXPECT_FALSE(toggle->isChecked());
 }
 
 TEST_F(UIViewer, UnknownActionIsRejected)

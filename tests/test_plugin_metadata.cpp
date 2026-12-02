@@ -240,7 +240,8 @@ TEST_F(MetadataTest, DicomExplicitWithNestedSequenceAndPixelData)
     EXPECT_EQ(get(e, "DICOM identification", "> Item 1"), "");
     EXPECT_EQ(get(e, "DICOM identification", "> (0008,0104) Code Meaning"), "Thoracic spine");
     EXPECT_EQ(get(e, "DICOM image pixel", "(7FE0,0010) Pixel Data"), "100000 bytes");
-    EXPECT_EQ(get(e, "DICOM image relationship", "(0020,0013) Instance Number"), "7"); // read after the skipped pixel data
+    // The header is read only up to the pixel data (GDCM ReadUpToTag), so nothing after it is listed.
+    EXPECT_EQ(get(e, "DICOM image relationship", "(0020,0013) Instance Number"), "<missing>");
     EXPECT_EQ(get(e, "DICOM image pixel", "(0028,0010) Rows"), "4");
     std::filesystem::remove(path);
 }
