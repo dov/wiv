@@ -788,13 +788,16 @@ void VulkanViewport::endSplashScene()
 void VulkanViewport::beginLoading()
 {
     loading_ = true;
-    QGuiApplication::setOverrideCursor(Qt::BusyCursor);
+    // The hourglass is up from the request until the new image is on screen (loadFiles() renders its first
+    // frame before returning), whether or not the splash is shown.
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 }
 
 void VulkanViewport::endLoading()
 {
     loading_ = false;
     QGuiApplication::restoreOverrideCursor();
+    quietLoad_ = false;
     if (scenePaths_.empty() && splashArmed_)
     {
         // Nothing loaded (e.g. a failed first load): back to the idle splash.
@@ -817,7 +820,8 @@ void VulkanViewport::predecodeInBackground()
     const std::string name = loadedImageNames_[static_cast<size_t>(std::clamp(currentImageIndex_, 0, static_cast<int>(loadedImageNames_.size()) - 1))];
     if (imageCache_.contains(name)) return;
 
-    // Only a slow decode shows "Loading...", after a short delay.
+    // Only a slow decode shows "Loading...", after a short delay - and never over an image that is
+    // already on screen, which simply stays until the new one is ready.
     QTimer showTimer;
     showTimer.setSingleShot(true);
     connect(&showTimer, &QTimer::timeout, this, [this] {
@@ -834,7 +838,7 @@ void VulkanViewport::predecodeInBackground()
         }
         setSplashLoading(true);
     });
-    showTimer.start(200);
+    if (!quietLoad_) showTimer.start(200);
 
     QEventLoop loop;
     QFutureWatcher<std::optional<giv::LoadedImage>> watcher;
@@ -880,6 +884,7 @@ bool VulkanViewport::loadFiles(const std::vector<std::string>& paths, QString* e
         if (error) *error = "another file is still loading";
         return false;
     }
+    quietLoad_ = hasScene_ && !splashMode_; // stepping/opening over a shown image: let it stay up, quietly
     beginLoading();
     struct LoadingGuard
     {
@@ -1747,6 +1752,11 @@ bool VulkanViewport::nativeSampleAt(double worldX, double worldY, double& value)
     int py = static_cast<int>(std::floor(worldY));
     if (px < 0 || py < 0 || px >= raw.width || py >= raw.height) return false;
     const size_t idx = static_cast<size_t>(raw.width) * raw.height * currentSlice_ + static_cast<size_t>(py) * raw.width + px;
+    if (raw.isIndexed())
+    {
+        value = raw.indexAtFlat(idx);
+        return true;
+    }
     switch (raw.sampleType)
     {
         case WIV_SAMPLE_U8: value = raw.samples[idx]; break;
@@ -1792,13 +1802,17 @@ QString VulkanViewport::pixelValueText(double worldX, double worldY) const
     {
         // raw.samples holds every slice - offset into the currently-selected one.
         const size_t rawIdx = static_cast<size_t>(raw.width) * raw.height * currentSlice_ + sampleIdx;
-        double native;
-        switch (raw.sampleType)
+        double native = 0.0;
+        if (raw.isIndexed()) native = raw.indexAtFlat(rawIdx); // palette index, packed or not
+        else
         {
-            case WIV_SAMPLE_U8: native = raw.samples[rawIdx]; break;
-            case WIV_SAMPLE_U16: native = reinterpret_cast<const uint16_t*>(raw.samples.data())[rawIdx]; break;
-            case WIV_SAMPLE_FLOAT: native = reinterpret_cast<const float*>(raw.samples.data())[rawIdx]; break;
-            default: native = 0.0; break;
+            switch (raw.sampleType)
+            {
+                case WIV_SAMPLE_U8: native = raw.samples[rawIdx]; break;
+                case WIV_SAMPLE_U16: native = reinterpret_cast<const uint16_t*>(raw.samples.data())[rawIdx]; break;
+                case WIV_SAMPLE_FLOAT: native = reinterpret_cast<const float*>(raw.samples.data())[rawIdx]; break;
+                default: break;
+            }
         }
         QString hex = QString("#%1%2%3")
                           .arg(r, 2, 16, QChar('0'))
@@ -2469,6 +2483,15 @@ QImage VulkanViewport::currentViewImage(int maxSize)
     const giv::LoadedImage& src = loadedImages_.front();
     if (src.isPreview() || src.width <= 0 || src.height <= 0) return QImage();
 
+    if (src.isIndexed())
+    {
+        // Shrink straight from the indices: the full-size RGBA of a huge slice is gigabytes.
+        const double fit = std::min(1.0, static_cast<double>(maxSize) / std::max(src.width, src.height));
+        const int w = std::max(1, static_cast<int>(src.width * fit)), h = std::max(1, static_cast<int>(src.height * fit));
+        const std::vector<uint8_t> small = giv::paletteBoxDownscale(src, w, h, currentSlice_);
+        if (small.empty()) return QImage();
+        return QImage(small.data(), w, h, w * 4, QImage::Format_RGBA8888).copy();
+    }
     giv::PixelBuffer rgba;
     if (src.sampleType != WIV_SAMPLE_NONE)
     {
@@ -2704,7 +2727,7 @@ void withSamples(const giv::LoadedImage& img, size_t first, size_t last, F f)
 std::array<uint32_t, 256> histogramOf(const giv::LoadedImage& img, size_t first, size_t last)
 {
     std::array<uint32_t, 256> histogram{};
-    if (img.sampleType == WIV_SAMPLE_NONE) return histogram;
+    if (img.sampleType == WIV_SAMPLE_NONE || img.isIndexed()) return histogram; // no intensities to count in palette indices
     const float range = img.sampleMax - img.sampleMin;
     if (range == 0.0f)
     {
@@ -2734,7 +2757,7 @@ std::array<uint32_t, 256> histogramOf(const giv::LoadedImage& img, size_t first,
 std::pair<float, float> clippedRangeOf(const giv::LoadedImage& img, int slice)
 {
     const std::pair<float, float> full{img.sampleMin, img.sampleMax};
-    if (img.sampleType == WIV_SAMPLE_NONE) return full;
+    if (img.sampleType == WIV_SAMPLE_NONE || img.isIndexed()) return full;
 
     constexpr double kClipFraction = 0.001;
     const size_t pixelCount = static_cast<size_t>(img.width) * img.height;
