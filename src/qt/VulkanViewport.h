@@ -665,6 +665,9 @@ private:
     QTimer* splashTimer_ = nullptr;
     QTimer* splashResizeTimer_ = nullptr;
     bool loading_ = false;
+    // The load in progress replaces an image already on screen: no splash/"Loading..." animation - the old
+    // image just stays (under the hourglass cursor) until the new one is ready.
+    bool quietLoad_ = false;
     void showSplashScene();
     void updateSplashFrame();
     void setSplashLoading(bool loading);
