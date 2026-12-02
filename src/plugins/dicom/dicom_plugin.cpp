@@ -26,6 +26,12 @@
 #include <gdcmStringFilter.h>
 #include <gdcmUIDs.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <iconv.h>
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -215,6 +221,104 @@ extern "C" WivPluginImage* wiv_plugin_load_image(const char* filename, char** er
 namespace
 {
 
+std::string sanitizeUtf8(const std::string& s);
+
+// ---- Specific Character Set (0008,0005): text in ISO 8859-x / UTF-8 / Thai / GB, shown as UTF-8 ----
+
+struct Charset
+{
+    std::string iconvName; // Linux/macOS
+    unsigned codePage = 0; // Windows; 65001 = UTF-8 (passthrough), 0 = plain ASCII
+    bool isLatin1 = false;
+    bool active() const { return isLatin1 || !iconvName.empty(); }
+};
+
+// The first value of a Specific Character Set; a code-extension (ISO 2022) list falls back to its first entry.
+Charset charsetFor(std::string term)
+{
+    // "\\"-separated: take the first non-empty term.
+    std::string first;
+    size_t pos = 0;
+    while (pos <= term.size())
+    {
+        size_t e = term.find('\\', pos);
+        if (e == std::string::npos) e = term.size();
+        std::string part = term.substr(pos, e - pos);
+        while (!part.empty() && part.back() == ' ') part.pop_back();
+        if (!part.empty()) { first = part; break; }
+        pos = e + 1;
+    }
+    // "ISO 2022 IR n" uses the same repertoire as "ISO_IR n" for the single-byte sets.
+    if (first.rfind("ISO 2022 IR ", 0) == 0) first = "ISO_IR " + first.substr(12);
+    struct M { const char* term; const char* iconv; unsigned cp; };
+    static const M table[] = {
+        {"ISO_IR 100", "ISO-8859-1", 28591}, {"ISO_IR 101", "ISO-8859-2", 28592}, {"ISO_IR 109", "ISO-8859-3", 28593},
+        {"ISO_IR 110", "ISO-8859-4", 28594}, {"ISO_IR 144", "ISO-8859-5", 28595}, {"ISO_IR 127", "ISO-8859-6", 28596},
+        {"ISO_IR 126", "ISO-8859-7", 28597}, {"ISO_IR 138", "ISO-8859-8", 28598}, {"ISO_IR 148", "ISO-8859-9", 28599},
+        {"ISO_IR 166", "TIS-620", 874},      {"ISO_IR 13", "SHIFT_JIS", 932},     {"GB18030", "GB18030", 54936},
+        {"GBK", "GBK", 936},
+    };
+    Charset cs;
+    if (first == "ISO_IR 192") { cs.codePage = 65001; return cs; } // UTF-8: nothing to do
+    if (first == "ISO_IR 100") { cs.isLatin1 = true; cs.iconvName = "ISO-8859-1"; cs.codePage = 28591; return cs; }
+    for (const M& m : table)
+        if (first == m.term) { cs.iconvName = m.iconv; cs.codePage = m.cp; return cs; }
+    return cs; // ASCII / unsupported: bytes are left as they are
+}
+
+std::string toUtf8(const std::string& in, const Charset& cs)
+{
+    bool ascii = true;
+    for (unsigned char ch : in) if (ch >= 0x80) { ascii = false; break; }
+    if (ascii) return in;
+    if (cs.codePage == 65001 && !cs.active()) return sanitizeUtf8(in);
+    if (cs.isLatin1) // ISO 8859-1 is the first 256 code points
+    {
+        std::string out;
+        for (unsigned char ch : in) { if (ch < 0x80) out += char(ch); else { out += char(0xC0 | (ch >> 6)); out += char(0x80 | (ch & 0x3F)); } }
+        return out;
+    }
+    if (!cs.active()) return sanitizeUtf8(in);
+#ifdef _WIN32
+    if (cs.codePage)
+    {
+        const int wn = MultiByteToWideChar(cs.codePage, 0, in.data(), int(in.size()), nullptr, 0);
+        if (wn > 0)
+        {
+            std::wstring w(size_t(wn), L'\0');
+            MultiByteToWideChar(cs.codePage, 0, in.data(), int(in.size()), &w[0], wn);
+            const int un = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
+            if (un > 0)
+            {
+                std::string out(size_t(un), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, &out[0], un, nullptr, nullptr);
+                return out;
+            }
+        }
+    }
+    return sanitizeUtf8(in);
+#else
+    iconv_t cd = iconv_open("UTF-8", cs.iconvName.c_str());
+    if (cd == reinterpret_cast<iconv_t>(-1)) return sanitizeUtf8(in);
+    std::string out(in.size() * 4 + 8, '\0');
+    char* src = const_cast<char*>(in.data());
+    size_t srcLeft = in.size();
+    char* dst = &out[0];
+    size_t dstLeft = out.size();
+    const size_t r = iconv(cd, &src, &srcLeft, &dst, &dstLeft);
+    iconv_close(cd);
+    if (r == static_cast<size_t>(-1) && srcLeft > 0) return sanitizeUtf8(in);
+    out.resize(out.size() - dstLeft);
+    return sanitizeUtf8(out);
+#endif
+}
+
+bool isLocalizedTextVr(const gdcm::VR& vr)
+{
+    return vr == gdcm::VR::SH || vr == gdcm::VR::LO || vr == gdcm::VR::ST || vr == gdcm::VR::LT ||
+           vr == gdcm::VR::UT || vr == gdcm::VR::PN || vr == gdcm::VR::UC;
+}
+
 struct MetaEntry
 {
     std::string section, key, value;
@@ -227,6 +331,7 @@ struct DumpCtx
         using gdcm::StringFilter::ToStringPair; // public here: the (tag, dataset) form formats nested elements
     } filter;
     std::vector<MetaEntry> entries;
+    Charset charset; // Specific Character Set (0008,0005) of the dataset being dumped
     std::map<uint32_t, std::string> top; // top-level element values by tag, for the summary
     bool truncated = false;
     static constexpr size_t kMaxEntries = 4000;
@@ -317,7 +422,7 @@ std::string formatElement(DumpCtx& c, const gdcm::DataSet& ds, const gdcm::DataE
     }
 
     std::string t = c.filter.ToStringPair(tag, ds).second;
-    t = sanitizeUtf8(trimText(t));
+    t = isLocalizedTextVr(vr) ? toUtf8(trimText(t), c.charset) : sanitizeUtf8(trimText(t));
     // Free text keeps its characters; multi-valued strings come back backslash-separated.
     if (vr != gdcm::VR::LT && vr != gdcm::VR::ST && vr != gdcm::VR::UT)
     {
@@ -402,7 +507,8 @@ void dumpDataset(DumpCtx& c, const gdcm::DataSet& ds, int depth, bool emit, cons
 
         // GDCM parses sequences (defined or undefined length, private ones too) into SequenceOfItems.
         gdcm::SmartPointer<gdcm::SequenceOfItems> sq;
-        if (!de.IsEmpty() && (de.GetVR() == gdcm::VR::SQ || de.IsUndefinedLength() || !de.GetByteValue()))
+        // (An implicit-VR file carries no VR: a defined-length sequence is told apart by the dictionary.)
+        if (!de.IsEmpty() && (de.GetVR() == gdcm::VR::SQ || entry.GetVR() == gdcm::VR::SQ || de.IsUndefinedLength() || !de.GetByteValue()))
             sq = de.GetValueAsSQ();
         if (sq)
         {
@@ -423,6 +529,8 @@ void dumpDataset(DumpCtx& c, const gdcm::DataSet& ds, int depth, bool emit, cons
         }
 
         std::string rawUid;
+        if (tag32 == 0x00080005 && depth == 0 && de.GetByteValue())
+            c.charset = charsetFor(trimText(std::string(de.GetByteValue()->GetPointer(), de.GetByteValue()->GetLength())));
         const std::string text = formatElement(c, ds, de, &rawUid);
         if (emit) addEntry(c, section, key, text);
         if (depth == 0) c.top[tag32] = rawUid.empty() ? text : rawUid;
