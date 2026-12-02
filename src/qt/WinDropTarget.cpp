@@ -165,4 +165,20 @@ bool installFileDropTarget(WId window, std::function<void(QStringList)> onDrop)
     return true;
 }
 
+void installFileDropTargetOnChildren(QWidget* window, std::function<void(QStringList)> onDrop)
+{
+    struct Context
+    {
+        std::function<void(QStringList)>* onDrop;
+    } context{&onDrop};
+    EnumChildWindows(
+        reinterpret_cast<HWND>(window->winId()),
+        [](HWND child, LPARAM lParam) -> BOOL {
+            auto* ctx = reinterpret_cast<Context*>(lParam);
+            installFileDropTarget(reinterpret_cast<WId>(child), *ctx->onDrop);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&context));
+}
+
 } // namespace givqt
