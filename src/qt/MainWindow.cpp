@@ -1599,11 +1599,15 @@ void MainWindow::showEvent(QShowEvent* event)
 
 #ifdef _WIN32
     // Custom OLE drop target (no "Copy" label); see WinDropTarget.h.
-    installFileDropTarget(this, [this](QStringList files) {
+    const auto onDrop = [this](QStringList files) {
         std::vector<std::string> paths;
         for (const QString& f : files) paths.push_back(f.toStdString());
         loadFiles(paths);
-    });
+    };
+    installFileDropTarget(this, onDrop);
+    // The embedded Vulkan window (and its container) are native child windows with a drop target of Qt's own
+    // that refuses files: replace it, or dropping onto the image is refused.
+    for (WId id : viewport_->nativeWindowIds()) installFileDropTarget(id, onDrop);
 #endif
 
     // The very first fit computed at load time (VulkanViewport::
