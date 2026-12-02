@@ -369,13 +369,11 @@ std::vector<vsg::vec2> tessellateEllipse(const vsg::vec2& center, float rx, floa
 // then not stack).
 constexpr float kMaxLineSlot = 2097150.0f;
 
-// Cap/join flags for lines.frag. 0 selects the plain rectangle.
+// Cap/join flags for lines.frag. 0 selects the plain rectangle, which SVG
+// strokes keep.
 float lineStyleFlags(const Dataset& ds, bool startIsPathEnd, bool endIsPathEnd)
 {
-    // SVG strokes keep the plain rectangle, except round-capped ones (which
-    // in practice also use round joins): the capsule gives them the round
-    // joins/caps and anti-aliased edges that rectangles lack.
-    if (ds.fromSvg && ds.lineCap != 1) return 0.0f;
+    if (ds.fromSvg) return 0.0f;
     int flags = 1;
     if (startIsPathEnd) flags |= 2;
     if (endIsPathEnd) flags |= 4;
@@ -1254,10 +1252,7 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
         if (ds.markType == MarkType::Pixel) markHalfSize = std::min(markHalfSize, 0.5f);
         float markMode = markModeFor(ds.markType);
 
-        // SVG strokes have a width in world (document) units so they scale with
-        // zoom; a negative half width tells lines.vert it is in world units.
-        float lineHalfWidth = ds.fromSvg ? -static_cast<float>(std::max(1e-4, ds.lineWidth * 0.5))
-                                         : static_cast<float>(std::max(0.1, ds.lineWidth * 0.5));
+        float lineHalfWidth = static_cast<float>(std::max(0.1, ds.lineWidth * 0.5));
         // Depth slots: later datasets get larger ones (so they draw over
         // earlier ones), a dataset's quiver shafts get their own slot.
         const float lineSlot = std::min(static_cast<float>(2 * dsIdx + 1), kMaxLineSlot);
