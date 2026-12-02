@@ -1951,26 +1951,26 @@ void SceneBuilder::fillSampleParams(vsg::vec4Array& out, const LoadedImage& li)
     for (int i = 0; i < 256; ++i)
     {
         const float r = lut ? lut[i * 3 + 0] / 255.0f : i / 255.0f;
-    // How the samples are packed: x = bits per index (8 = one per byte, the texture is the image), y/z = the
-    // image's size in pixels, which the texture no longer says once packed.
-    out.set(257, vsg::vec4(static_cast<float>(li.isIndexed() ? li.indexBits : 8), static_cast<float>(li.width),
-                           static_cast<float>(li.height), 0.0f));
         const float g = lut ? lut[i * 3 + 1] / 255.0f : i / 255.0f;
         const float b = lut ? lut[i * 3 + 2] / 255.0f : i / 255.0f;
         const auto dim = [&](float c) { return li.display.lowContrast ? 0.25f + 0.5f * c : c; };
         out.set(static_cast<size_t>(i) + 1, vsg::vec4(dim(r), dim(g), dim(b), 1.0f));
     }
+    // How the samples are packed: x = bits per index (8 = one per byte, the texture is the image), y/z = the
+    // image's size in pixels, which the texture no longer says once packed.
+    out.set(257, vsg::vec4(static_cast<float>(li.isIndexed() ? li.indexBits : 8), static_cast<float>(li.width),
+                           static_cast<float>(li.height), 0.0f));
 }
 
 namespace
 {
-    // A packed indexed image (1/2/4 bits per pixel) is a texture of its padded row bytes: the shader unpacks.
-    const uint32_t texelsPerRow = li.isIndexed() ? static_cast<uint32_t>(li.indexedRowBytes()) : static_cast<uint32_t>(li.width);
 template <class Array, class T> vsg::ref_ptr<vsg::Data> makeSampleArray(const LoadedImage& li, VkFormat format)
 {
     const size_t pixels = static_cast<size_t>(li.width) * li.height;
     vsg::Data::Properties properties{format};
     const T* base = reinterpret_cast<const T*>(li.samples.data());
+    // A packed indexed image (1/2/4 bits per pixel) is a texture of its padded row bytes: the shader unpacks.
+    const uint32_t texelsPerRow = li.isIndexed() ? static_cast<uint32_t>(li.indexedRowBytes()) : static_cast<uint32_t>(li.width);
     if (li.depth <= 1)
     {
         // The only slice: wrap the image's own immutable buffer, zero-copy (see the RGBA case in build()).
