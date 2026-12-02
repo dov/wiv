@@ -213,9 +213,9 @@ QImage indexedThumbnail(const giv::LoadedImage& image, int maxSize)
 {
     const double fit = std::min(1.0, static_cast<double>(maxSize) / std::max(image.width, image.height));
     const int w = std::max(1, static_cast<int>(image.width * fit)), h = std::max(1, static_cast<int>(image.height * fit));
-    const std::vector<unsigned char> small = giv::paletteBoxDownscale(image, w, h);
-    if (small.empty()) return QImage();
-    return QImage(small.data(), w, h, w * 4, QImage::Format_RGBA8888).copy();
+    const std::vector<unsigned char> thumb = giv::paletteBoxDownscale(image, w, h);
+    if (thumb.empty()) return QImage();
+    return QImage(thumb.data(), w, h, w * 4, QImage::Format_RGBA8888).copy();
 }
 
 // Decodes any raster format wiv's plugin host can read into a thumbnail-

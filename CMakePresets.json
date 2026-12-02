@@ -41,6 +41,13 @@
         "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
         "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=C:/vbt"
       }
+    },
+    {
+      "name": "windows-debug",
+      "inherits": "windows-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     }
   ],
   "buildPresets": [
@@ -55,6 +62,10 @@
     {
       "name": "windows-release",
       "configurePreset": "windows-release"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
     }
   ]
 }

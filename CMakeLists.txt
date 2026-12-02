@@ -283,7 +283,7 @@ target_compile_definitions(wiv_lib PRIVATE
 
 if(MSVC)
   # M_PI etc. from <cmath>
-  target_compile_definitions(wiv_lib PRIVATE _USE_MATH_DEFINES)
+  target_compile_definitions(wiv_lib PRIVATE _USE_MATH_DEFINES NOMINMAX)
 endif()
 
 if(UNIX AND NOT APPLE)
@@ -311,6 +311,11 @@ if(WIN32)
       PATHS ${CMAKE_FIND_ROOT_PATH} ${CMAKE_PREFIX_PATH}
       PATH_SUFFIXES lib/qt6/plugins/platforms plugins/platforms
       NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+  elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    # Debug Qt loads the debug platform plugin (qwindowsd.dll).
+    find_file(WIV_QWINDOWS_PLUGIN qwindowsd.dll
+      PATHS ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/Qt6/plugins/platforms
+      NO_DEFAULT_PATH)
   else()
     find_file(WIV_QWINDOWS_PLUGIN qwindows.dll
       PATHS ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/Qt6/plugins/platforms
