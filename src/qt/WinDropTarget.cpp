@@ -147,7 +147,12 @@ private:
 
 bool installFileDropTarget(QWidget* window, std::function<void(QStringList)> onDrop)
 {
-    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    return installFileDropTarget(window->winId(), std::move(onDrop));
+}
+
+bool installFileDropTarget(WId window, std::function<void(QStringList)> onDrop)
+{
+    HWND hwnd = reinterpret_cast<HWND>(window);
     auto* target = new FileDropTarget(hwnd, std::move(onDrop));
     RevokeDragDrop(hwnd); // in case Qt registered its own
     HRESULT hr = RegisterDragDrop(hwnd, target);

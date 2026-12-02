@@ -31,6 +31,7 @@
 #include <QColor>
 #include <QImage>
 #include <QResizeEvent>
+#include <QWidget>
 #include <QSize>
 #include <QTimer>
 #include <QFutureWatcher>
@@ -62,6 +63,14 @@ class VulkanViewport : public QWidget
     Q_OBJECT
 
 public:
+    // The native window handles of the embedded Vulkan surface and its container, for the Windows drop target.
+    std::vector<WId> nativeWindowIds() const
+    {
+        std::vector<WId> ids;
+        if (container_) ids.push_back(container_->winId());
+        if (window_) ids.push_back(window_->winId());
+        return ids;
+    }
     // How many decoded images (each a full-resolution RGBA buffer, plus its
     // resident GPU textures) are kept around at once while paging through
     // $image references with next/previousImage() - see ImageCache. Small on

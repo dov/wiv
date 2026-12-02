@@ -20,4 +20,10 @@ namespace givqt
 // drag loop, so it's safe to do a slow load from it. Returns false on failure.
 bool installFileDropTarget(QWidget* window, std::function<void(QStringList)> onDrop);
 
+// Same for any native window by handle (a WId, i.e. an HWND). Needed for the embedded Vulkan window and its
+// container: Qt registered its own drop target on the Vulkan window while it was still a top-level, and it
+// stays on the child HWND after the reparenting, where it refuses every file drag before the parent's
+// target is ever asked.
+bool installFileDropTarget(WId window, std::function<void(QStringList)> onDrop);
+
 } // namespace givqt
