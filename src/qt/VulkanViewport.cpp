@@ -188,6 +188,21 @@ VulkanViewport::VulkanViewport(QWidget* parent) : QWidget(parent)
         return static_cast<float>((projection_->right - projection_->left) / static_cast<double>(extent.width));
     };
 
+    // The image-pixel rectangle in view, for the tile manager of a huge image (see giv::ImageTileManager).
+    viewer_->viewImageRect = [this](double& x0, double& y0, double& x1, double& y1) -> bool {
+        if (!camera_ || !projection_) return false;
+        auto lookAt = camera_->viewMatrix.cast<vsg::LookAt>();
+        if (!lookAt) return false;
+        double halfW = (projection_->right - projection_->left) * 0.5, halfH = (projection_->top - projection_->bottom) * 0.5;
+        if (quarterTurns_ & 1) halfW = halfH = std::max(halfW, halfH); // turned a quarter: either axis may be the wide one
+        const double marginX = halfW * 0.05, marginY = halfH * 0.05; // a little beyond the edge, so panning rarely shows a gap
+        x0 = lookAt->center.x - halfW - marginX;
+        x1 = lookAt->center.x + halfW + marginX;
+        y0 = -(lookAt->center.y + halfH + marginY); // world is y up, the image y down
+        y1 = -(lookAt->center.y - halfH - marginY);
+        return true;
+    };
+
     viewer_->isResizeSettling = [this]() { return checkResizeSettling(); };
     viewer_->beforeFrame = [this]() { return onAnimationFrameHook(); };
     animTimer_ = new QTimer(this);
@@ -1356,6 +1371,7 @@ bool VulkanViewport::rebuildSceneGraph(QString* error, bool isInitialLoad, bool 
     applyBackground();
     applyGlyphScales();
     viewer_->imageFilterAnimator = builder.imageFilterAnimator();
+    viewer_->imageTiles = builder.imageTiles();
 
     // loadedImages_ only ever holds the single currently-displayed image (see
     // decodeCurrentImage()), so the switch built from it has exactly one
@@ -1421,6 +1437,10 @@ bool VulkanViewport::rebuildSceneGraph(QString* error, bool isInitialLoad, bool 
     }
     catch (const vsg::Exception& e)
     {
+        // The half-compiled graph (e.g. a texture too big for the GPU's memory) has descriptor sets that were never
+        // created; recording it crashes inside the driver. Stop rendering it until the next successful build.
+        viewer_->recordAndSubmitTasks.clear();
+        viewer_->presentations.clear();
         if (error) *error = QString("failed to compile scene: %1 (VkResult %2)").arg(QString::fromStdString(e.message)).arg(e.result);
         return false;
     }

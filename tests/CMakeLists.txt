@@ -11,6 +11,7 @@ add_executable(wiv_unit_tests
   test_markup_svgpath_colormaps.cpp
   test_examples.cpp
   test_downsample.cpp
+  test_image_tiles.cpp
   test_raw_writer.cpp
   test_qoi_export.cpp
   test_plugin_metadata.cpp
