@@ -4,12 +4,18 @@
 
 #include <cstdlib>
 
+extern "C" int wiv_plugin_abi_version(void)
+{
+    return WIV_PLUGIN_ABI_VERSION;
+}
+
 extern "C" void wiv_plugin_free_image(WivPluginImage* img)
 {
     if (!img)
         return;
     std::free(img->rgba);
     std::free(img->samples);
+    std::free(img->palette);
     std::free(img);
 }
 

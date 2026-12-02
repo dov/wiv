@@ -150,6 +150,9 @@ void applyOrientation(LoadedImage& image, int orientation)
     // multi-slice sample buffer as a single width*height*elemSize one.
     if (image.depth > 1)
         return;
+    // Packed indices (1/2/4 bits) can't be shuffled as whole bytes; no plugin hands those an orientation.
+    if (image.isIndexed() && image.indexBits < 8)
+        return;
 
     const int w = image.width;
     const int h = image.height;
@@ -170,6 +173,12 @@ void computeSampleMinMax(LoadedImage& image)
 {
     if (image.samples.empty())
         return;
+    if (image.isIndexed()) // indices, not intensities: the whole 0..255 index range is the window, no scan needed
+    {
+        image.sampleMin = 0.0f;
+        image.sampleMax = 255.0f;
+        return;
+    }
 
     const size_t count = static_cast<size_t>(image.width) * image.height * image.depth;
     const size_t threads = count < (size_t(1) << 20) ? 1 : std::min<size_t>(16, std::max(1u, std::thread::hardware_concurrency()));
@@ -292,6 +301,18 @@ std::vector<Plugin> scanPlugins()
         if (!handle)
         {
             spdlog::error("Failed to load plugin {}: {}", path, dlerror());
+            continue;
+        }
+
+        // A plugin built against another WivPluginImage layout must not run: the host would read fields it
+        // never wrote. Builds from before the version existed lack the symbol altogether.
+        using AbiVersionFn = int (*)();
+        const auto abiVersion = reinterpret_cast<AbiVersionFn>(dlsym(handle, "wiv_plugin_abi_version"));
+        if (!abiVersion || abiVersion() != WIV_PLUGIN_ABI_VERSION)
+        {
+            spdlog::error("Plugin {} was built for plugin ABI {} but this wiv uses ABI {}: skipping it (rebuild or reinstall it)", path,
+                          abiVersion ? std::to_string(abiVersion()) : std::string("1 or older"), WIV_PLUGIN_ABI_VERSION);
+            dlclose(handle);
             continue;
         }
 
@@ -430,9 +451,19 @@ std::optional<LoadedImage> ImagePluginHost::load(const std::string& filename, in
                               static_cast<size_t>(img->width) * img->height * 4);
         if (img->sampleType != WIV_SAMPLE_NONE && img->samples)
         {
-            const size_t bytes = static_cast<size_t>(img->width) * img->height * result.depth *
-                                  wiv_plugin::sampleTypeSize(img->sampleType);
+            // A packed indexed image is smaller than one byte per pixel: size it by its padded rows, or every
+            // reader would run past the end of the plugin's buffer.
+            const bool packed = img->palette && img->sampleType == WIV_SAMPLE_U8 && img->indexBits >= 1 && img->indexBits < 8;
+            if (packed) result.depth = 1;
+            const size_t bytes = packed ? indexRowBytes(img->width, img->indexBits) * img->height
+                                        : static_cast<size_t>(img->width) * img->height * result.depth *
+                                              wiv_plugin::sampleTypeSize(img->sampleType);
             result.samples.adopt(std::shared_ptr<const void>(owner, img->samples), static_cast<const uint8_t*>(img->samples), bytes);
+            if (img->palette && img->sampleType == WIV_SAMPLE_U8)
+            {
+                result.palette.assign(img->palette, img->palette + 256 * 3);
+                result.indexBits = packed ? img->indexBits : 8;
+            }
         }
         const double msCopy = msSince(tCopy);
         rememberFormat(filename, plugin.format);

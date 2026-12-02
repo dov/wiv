@@ -95,6 +95,8 @@ inline WivPluginImage* allocImage(int width, int height, bool withPreview = true
     img->sampleType = WIV_SAMPLE_NONE;
     img->samples = nullptr;
     img->depth = 1;
+    img->palette = nullptr;
+    img->indexBits = 8;
     return img;
 }
 

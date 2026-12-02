@@ -148,7 +148,8 @@ bool writeNpy(FILE* f, const LoadedImage& img, int firstSlice, int sliceCount, b
 
 bool hasRawSamples(const LoadedImage& image)
 {
-    return !image.isPreview() && image.sampleType != WIV_SAMPLE_NONE && image.width > 0 && image.height > 0 &&
+    // An indexed-colour image's samples are palette indices (possibly packed), not data: nothing raw to save.
+    return !image.isPreview() && !image.isIndexed() && image.sampleType != WIV_SAMPLE_NONE && image.width > 0 && image.height > 0 &&
            image.depth >= 1 &&
            image.samples.size() >= uint64_t(image.width) * image.height * image.depth * bytesPerSample(image.sampleType);
 }

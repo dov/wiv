@@ -22,6 +22,15 @@
 #endif
 
 #ifdef __cplusplus
+// Version of this ABI: the layout of WivPluginImage and the semantics of the entry points below. Every plugin
+// exports it (wiv_plugin_abi_version(), compiled in from wiv_plugin_common.cpp), and the host refuses a plugin
+// whose version differs - or that doesn't export it at all, as all builds before version 2 - instead of
+// running it against a struct it was not compiled for (it would be read past the end of its allocation).
+// Bump it whenever WivPluginImage or an entry point changes incompatibly.
+//   1  (implicit: no wiv_plugin_abi_version export) the original 40-byte WivPluginImage
+//   2  WivPluginImage gained `palette` and `indexBits` (indexed-colour images)
+#define WIV_PLUGIN_ABI_VERSION 2
+
 extern "C"
 {
 #endif
@@ -68,7 +77,23 @@ extern "C"
         // width*height*4 preview (slice 0) - the host regenerates the
         // per-slice display buffer from `samples` (see DisplayImage.h).
         int depth;
+
+        // Optional palette that turns `samples` into an indexed-colour image:
+        // NULL, or exactly 256*3 RGB bytes (unused entries black), freed with the
+        // image. Only meaningful with sampleType == WIV_SAMPLE_U8, whose samples
+        // are then palette indices (not intensities). `rgba` should be NULL: the
+        // host shows such an image from the indices alone - a palette lookup on the
+        // GPU - and never expands it to RGBA unless something needs the pixels.
+        unsigned char* palette;
+
+        // Bits per palette index in `samples`: 8 (one index per byte, the default - allocImage() sets it),
+        // or 1/2/4 for a packed image, as PNG stores it: most significant bits first, every row padded to a
+        // whole byte, so a row is (width*indexBits+7)/8 bytes. Only with a palette; packed images have depth 1.
+        int indexBits;
     } WivPluginImage;
+
+    // The WIV_PLUGIN_ABI_VERSION this plugin was built against.
+    WIV_PLUGIN_API int wiv_plugin_abi_version(void);
 
     // Does this plugin recognize `filename` (by extension)? Called by the
     // host for every loaded plugin, in sorted-filename order, until one

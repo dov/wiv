@@ -144,6 +144,19 @@ std::vector<uint8_t> adaptiveLut(const LoadedImage& src, double contrastMin, dou
 std::vector<uint8_t> displayLut(const LoadedImage& src, float contrastMin, float contrastMax, colormaps::Id colormapId,
                                 bool colormapEnabled, int slice, float gamma, bool logScale)
 {
+    if (src.isIndexed())
+    {
+        // The palette is the image's own colour: the window, colormap and gamma don't apply. The stretch
+        // that runs before this table is undone, so index v shows palette[v] whatever the window is.
+        const double range = static_cast<double>(contrastMax) - contrastMin;
+        std::vector<uint8_t> out(256 * 3);
+        for (int u = 0; u < 256; ++u)
+        {
+            const int v = std::clamp(static_cast<int>(std::lround(range != 0.0 ? contrastMin + u * range / 255.0 : contrastMin)), 0, 255);
+            std::copy_n(&src.palette[v * 3], 3, &out[u * 3]);
+        }
+        return out;
+    }
     std::vector<uint8_t> base;
     if (colormapEnabled)
     {
@@ -180,6 +193,11 @@ void renderDisplayRgba(const LoadedImage& src, float contrastMin, float contrast
     if (src.sampleType == WIV_SAMPLE_NONE)
     {
         outRgba = src.rgba; // shares the buffer: a colour image is displayed as is
+        return;
+    }
+    if (src.isIndexed())
+    {
+        outRgba = paletteRgba(src, slice); // the palette is the colour: no window or colormap
         return;
     }
     const size_t pixelCount = static_cast<size_t>(src.width) * src.height;
@@ -229,6 +247,7 @@ void renderDisplayRgba(const LoadedImage& src, float contrastMin, float contrast
 uint32_t displayRgbaAt(const LoadedImage& src, float contrastMin, float contrastMax, colormaps::Id colormapId,
                        bool colormapEnabled, size_t sampleIndex, float gamma, bool logScale)
 {
+    if (src.isIndexed()) return packRgba(src.palette.data(), src.indexAtFlat(sampleIndex));
     double v = 0.0;
     switch (src.sampleType)
     {
@@ -270,6 +289,88 @@ uint32_t displayRgbaAt(const LoadedImage& src, float contrastMin, float contrast
         cache.id = colormapId;
     }
     return packRgba(cache.lut.data(), stretch(v, contrastMin, range));
+}
+
+std::vector<uint8_t> paletteRgba(const LoadedImage& src, int slice)
+{
+    if (!src.isIndexed() || src.sampleType != WIV_SAMPLE_U8 || src.width <= 0 || src.height <= 0) return {};
+    const int w = src.width, h = src.height;
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4);
+    uint32_t table[256];
+    for (int i = 0; i < 256; ++i) table[i] = packRgba(src.palette.data(), i);
+    const size_t rowBytes = src.indexedRowBytes();
+    const uint8_t* base = src.samples.data() + rowBytes * static_cast<size_t>(h) * static_cast<size_t>(std::max(0, slice));
+    // Rows are independent: unpack each into a scratch row of indices and look the colours up.
+    parallelRange(static_cast<size_t>(h) * w, [&](size_t begin, size_t end) {
+        std::vector<uint8_t> row(static_cast<size_t>(w));
+        for (size_t y = (begin + w - 1) / w; y * w < end; ++y) // the rows that start inside [begin, end)
+        {
+            unpackIndexRow(base + y * rowBytes, w, src.indexBits, row.data());
+            for (int x = 0; x < w; ++x) std::memcpy(&rgba[(y * w + x) * 4], &table[row[x]], 4);
+        }
+    });
+    return rgba;
+}
+
+void expandPaletteToRgba(LoadedImage& image)
+{
+    if (!image.isIndexed() || !image.rgba.empty()) return;
+    std::vector<uint8_t> rgba = paletteRgba(image, 0);
+    if (!rgba.empty()) image.rgba = std::move(rgba);
+}
+
+std::vector<uint8_t> paletteBoxDownscale(const LoadedImage& src, int dw, int dh, int slice)
+{
+    const int sw = src.width, sh = src.height;
+    if (!src.isIndexed() || src.sampleType != WIV_SAMPLE_U8 || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return {};
+    dw = std::min(dw, sw);
+    dh = std::min(dh, sh);
+    std::vector<uint8_t> out(static_cast<size_t>(dw) * dh * 4);
+    const size_t rowBytes = src.indexedRowBytes();
+    const uint8_t* base = src.samples.data() + rowBytes * static_cast<size_t>(sh) * static_cast<size_t>(std::max(0, slice));
+    const uint8_t* pal = src.palette.data();
+
+    std::vector<int> xs(static_cast<size_t>(dw) + 1);
+    for (int dx = 0; dx <= dw; ++dx) xs[dx] = static_cast<int>(static_cast<int64_t>(dx) * sw / dw);
+
+    // Each destination pixel is the plain average of the source block it covers; destination rows are
+    // independent, so they are dealt out to the cores. (The source is read once: ~100 MB for a huge 2-bit slice.)
+    const auto doRows = [&](int dyBegin, int dyEnd) {
+        std::vector<uint64_t> sum(static_cast<size_t>(dw) * 3);
+        std::vector<uint8_t> row(static_cast<size_t>(sw)); // one source row of unpacked indices
+        for (int dy = dyBegin; dy < dyEnd; ++dy)
+        {
+            std::fill(sum.begin(), sum.end(), 0);
+            const int y0 = static_cast<int>(static_cast<int64_t>(dy) * sh / dh), y1 = static_cast<int>(static_cast<int64_t>(dy + 1) * sh / dh);
+            for (int y = y0; y < y1; ++y)
+            {
+                unpackIndexRow(base + static_cast<size_t>(y) * rowBytes, sw, src.indexBits, row.data());
+                for (int dx = 0; dx < dw; ++dx)
+                {
+                    uint64_t r = 0, g = 0, b = 0;
+                    for (int x = xs[dx]; x < xs[dx + 1]; ++x)
+                    {
+                        const uint8_t* c = pal + row[x] * 3;
+                        r += c[0], g += c[1], b += c[2];
+                    }
+                    sum[dx * 3] += r, sum[dx * 3 + 1] += g, sum[dx * 3 + 2] += b;
+                }
+            }
+            for (int dx = 0; dx < dw; ++dx)
+            {
+                const uint64_t n = static_cast<uint64_t>(y1 - y0) * (xs[dx + 1] - xs[dx]);
+                uint8_t* px = &out[(static_cast<size_t>(dy) * dw + dx) * 4];
+                for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>((sum[dx * 3 + c] + n / 2) / n);
+                px[3] = 255;
+            }
+        }
+    };
+    const int threads = static_cast<int>(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), static_cast<size_t>(dh)));
+    std::vector<std::thread> pool;
+    for (int t = 1; t < threads; ++t) pool.emplace_back(doRows, dh * t / threads, dh * (t + 1) / threads);
+    doRows(0, dh / threads);
+    for (auto& th : pool) th.join();
+    return out;
 }
 
 } // namespace giv

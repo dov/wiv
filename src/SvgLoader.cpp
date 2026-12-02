@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 Dov Grobgeld
 #include "SvgLoader.h"
+#include "DisplayImage.h"
 #include "ImagePluginHost.h"
 #include "PathUtils.h"
 #include "SvgAnimation.h"
@@ -618,7 +619,9 @@ bool decodeImageHref(std::string href, const std::string& absref, const std::str
     {
         if (!fs::is_regular_file(c, ec)) continue;
         // The image plugins cover far more formats than stb (WebP, HEIF, ...).
-        if (auto loaded = ImagePluginHost::load(giv::pathToUtf8(c)); loaded && !loaded->rgba.empty())
+        auto loaded = ImagePluginHost::load(giv::pathToUtf8(c));
+        if (loaded) expandPaletteToRgba(*loaded); // an indexed image comes without RGBA
+        if (loaded && !loaded->rgba.empty())
         {
             out.width = loaded->width;
             out.height = loaded->height;
