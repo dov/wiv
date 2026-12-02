@@ -43,7 +43,8 @@ void GivViewer::renderFrame(double simulationTime)
     if (isResizeSettling && isResizeSettling()) return;
     if (!continuousUpdate && requests.load() == 0) return;
     auto tPhase = Clock::now();
-    const bool wantsAnotherFrame = beforeFrame && beforeFrame();
+    bool wantsAnotherFrame = beforeFrame && beforeFrame();
+    bool tilesBusy = false;
 
     // Hand this frame's zoom level to the vertex shaders, which size
     // pixel-constant marks/lines/arrowheads from it - see giv::ViewParams -
@@ -53,6 +54,8 @@ void GivViewer::renderFrame(double simulationTime)
         float wpp = worldPerPixel();
         if (viewParams) viewParams->update(wpp);
         if (imageFilterAnimator) imageFilterAnimator->update(wpp);
+        double x0, y0, x1, y1;
+        if (imageTiles && viewImageRect && viewImageRect(x0, y0, x1, y1)) tilesBusy = imageTiles->update(x0, y0, x1, y1, wpp);
     }
 
     if (kTiming) { tAnimate_ += msSince(tPhase); tPhase = Clock::now(); }
@@ -96,7 +99,7 @@ void GivViewer::renderFrame(double simulationTime)
         }
     }
 
-    requests = wantsAnotherFrame ? 1 : 0;
+    requests = (wantsAnotherFrame || tilesBusy) ? 1 : 0;
 }
 
 } // namespace givqt

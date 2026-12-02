@@ -186,6 +186,8 @@ add_library(wiv_lib OBJECT
   src/BalloonController.cpp
   src/ImagePluginHost.cpp
   src/ImageDownsample.cpp
+  src/ImageTiles.cpp
+  src/ImageTileManager.cpp
   src/RawImageWriter.cpp
   src/ExportWriter.cpp
   src/IccProfile.cpp

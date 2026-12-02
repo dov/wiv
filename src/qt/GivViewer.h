@@ -28,6 +28,11 @@ public:
     vsg::ref_ptr<giv::BalloonController> balloonController;
     vsg::ref_ptr<giv::ViewParams> viewParams;
     vsg::ref_ptr<giv::ImageFilterAnimator> imageFilterAnimator;
+    // Set when the displayed image is shown as tiles (see giv::ImageTileManager); fed the view every frame.
+    vsg::ref_ptr<giv::ImageTileManager> imageTiles;
+    // The part of the image in view, in image pixels (y down): x0, y0, x1, y1. Set by VulkanViewport, which
+    // knows the camera; only called while imageTiles is set.
+    std::function<bool(double& x0, double& y0, double& x1, double& y1)> viewImageRect;
 
     // Called once per frame with the current world-units-per-pixel scale, to
     // drive updateMarkSizes()'s callers - set by VulkanViewport since only it

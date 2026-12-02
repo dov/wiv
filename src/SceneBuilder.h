@@ -21,6 +21,7 @@
 //
 #include "GivScene.h"
 #include "ImagePluginHost.h"
+#include "ImageTileManager.h"
 #include "TextLayout.h"
 
 #include <vsg/all.h>
@@ -197,6 +198,10 @@ public:
     // dirty() to show another frame.
     vsg::ref_ptr<vsg::ubvec4Array2D> animatedTexture() const { return animatedTexture_; }
 
+    // Valid after build(); non-null only if the (first) image is too big for one texture and is shown as tiles
+    // (see ImageTiles.h). The caller feeds it the view every frame - see ImageTileManager::update().
+    vsg::ref_ptr<ImageTileManager> imageTiles() const { return imageTiles_; }
+
     // Valid after build(); non-null only if `images` was non-empty.
     vsg::ref_ptr<ImageFilterAnimator> imageFilterAnimator() const { return imageFilterAnimator_; }
 
@@ -223,6 +228,7 @@ private:
     vsg::ref_ptr<vsg::Switch> imageSwitch_;
     vsg::ref_ptr<ImageFilterAnimator> imageFilterAnimator_;
     vsg::ref_ptr<vsg::ubvec4Array2D> animatedTexture_;
+    vsg::ref_ptr<ImageTileManager> imageTiles_;
 
     // Cached across build() calls - see build()'s doc comment above for why.
     // None of this depends on scene/image *content*, only on the shader

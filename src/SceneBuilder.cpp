@@ -3,6 +3,7 @@
 #include "SceneBuilder.h"
 
 #include "DisplayImage.h"
+#include "ImageTiles.h"
 #include "TextLayout.h"
 #include <earcut.hpp>
 
@@ -984,6 +985,7 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
     // top of any background image.
     // -------------------------------------------------------------
     animatedTexture_ = nullptr;
+    imageTiles_ = nullptr;
     sampleParams_ = nullptr;
     sampleTexture_ = nullptr;
     if (!images.empty())
@@ -1063,20 +1065,26 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
             // copying tens of megabytes; the buffer is kept alive for as long
             // as the texture object by attaching its owner to it.
             const bool rawSamples = li.sampleType != WIV_SAMPLE_NONE;
+            // Too big for one texture: shown as tiles from a small fixed pool instead (see ImageTiles.h).
+            const bool tiled = needsTiling(li);
             vsg::Data::Properties textureProperties{VK_FORMAT_R8G8B8A8_UNORM};
             vsg::ref_ptr<vsg::Data> textureData;
             vsg::ref_ptr<vsg::vec4Array> sampleParams;
             if (rawSamples)
             {
-                textureData = makeSampleTexture(li);
+                if (!tiled) textureData = makeSampleTexture(li);
                 sampleParams = vsg::vec4Array::create(258);
                 sampleParams->properties.dataVariance = vsg::DYNAMIC_DATA;
                 fillSampleParams(*sampleParams, li);
                 if (!sampleParams_)
                 {
                     sampleParams_ = sampleParams;
-                    if (textureData->properties.dataVariance == vsg::DYNAMIC_DATA) sampleTexture_ = textureData;
+                    if (textureData && textureData->properties.dataVariance == vsg::DYNAMIC_DATA) sampleTexture_ = textureData;
                 }
+            }
+            else if (tiled)
+            {
+                // No whole-image texture: the tile manager owns the pixels the GPU sees.
             }
             else if (li.animated)
             {
@@ -1109,11 +1117,19 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
             }
 
             auto innerSwitch = vsg::Switch::create(); // child 0 = nearest, child 1 = linear
+            // Palette indices must never be interpolated: a blend of two indices is some other colour, so an
+            // indexed image has only the nearest variant - and one DescriptorImage serves both, since each one
+            // gets its own GPU copy of the texture (hundreds of MB for a huge slice).
+            vsg::ref_ptr<vsg::DescriptorImage> sharedIndexedImage;
+            if (li.isIndexed() && !tiled)
+                sharedIndexedImage = vsg::DescriptorImage::create(nearestSampler, textureData, 0, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+            if (!tiled)
             for (auto& sampler : {nearestSampler, linearSampler})
             {
-                // Palette indices must never be interpolated: a blend of two indices is some other colour.
-                auto descriptorImage = vsg::DescriptorImage::create(li.isIndexed() ? nearestSampler : sampler, textureData, 0, 0,
-                                                                      VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+                auto descriptorImage = sharedIndexedImage
+                                           ? sharedIndexedImage
+                                           : vsg::DescriptorImage::create(sampler, textureData, 0, 0,
+                                                                          VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
                 vsg::Descriptors descriptors{descriptorImage};
                 if (rawSamples)
                     descriptors.push_back(vsg::DescriptorBuffer::create(sampleParams, 1, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER));
@@ -1135,7 +1151,39 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
                 innerSwitch->addChild(true, variantGroup);
             }
             innerSwitch->setSingleChildOn(0); // default: nearest (worldPerPixel unknown until first update())
-            imageFilterAnimator_->filterSwitches.push_back(innerSwitch);
+            if (!tiled) imageFilterAnimator_->filterSwitches.push_back(innerSwitch);
+
+            vsg::ref_ptr<vsg::Switch> tileSwitch;
+            if (tiled)
+            {
+                auto manager = ImageTileManager::create(li, li.display.slice);
+                tileSwitch = vsg::Switch::create();
+                // One uniform buffer (window + colormap) shared by every tile.
+                vsg::ref_ptr<vsg::DescriptorBuffer> paramsBuffer;
+                if (rawSamples) paramsBuffer = vsg::DescriptorBuffer::create(sampleParams, 1, 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+                const auto& tileLayout = rawSamples ? samplesPipelineLayout_ : imagePipelineLayout;
+                for (size_t i = 0; i < manager->slotCount(); ++i)
+                {
+                    auto& slot = manager->slot(i);
+                    // Palette indices and raw samples are never blended across texels; the tile is already
+                    // reduced to about one texel per screen pixel when minified, so nearest is right throughout.
+                    vsg::Descriptors descriptors{vsg::DescriptorImage::create(nearestSampler, slot.texture, 0, 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)};
+                    if (paramsBuffer) descriptors.push_back(paramsBuffer);
+                    auto bindTile = vsg::BindDescriptorSet::create(VK_PIPELINE_BIND_POINT_GRAPHICS, tileLayout, 0,
+                                                                   vsg::DescriptorSet::create(tileLayout->setLayouts[0], descriptors));
+                    auto tileGroup = vsg::StateGroup::create();
+                    if (rawSamples) tileGroup->add(samplesBind_);
+                    tileGroup->add(bindTile);
+                    auto tileDraw = vsg::Commands::create();
+                    tileDraw->addChild(vsg::BindVertexBuffers::create(0, vsg::DataList{slot.positions, slot.uvs}));
+                    tileDraw->addChild(vsg::BindIndexBuffer::create(imageQuadIndices));
+                    tileDraw->addChild(vsg::DrawIndexed::create(6, 1, 0, 0, 0));
+                    tileGroup->addChild(tileDraw);
+                    tileSwitch->addChild(i == 0, tileGroup); // only the overview until the first update()
+                }
+                manager->visibility = tileSwitch;
+                if (!imageTiles_) imageTiles_ = manager;
+            }
 
             // The pixel grid quad covers the image and is drawn right after
             // it. It re-binds the ViewParams set itself since the image's
@@ -1151,7 +1199,10 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
 
             auto imageNode = vsg::Group::create();
             imageNode->addChild(makeCheckerGroup(0.0f, 0.0f, w, -h)); // under the image, so only translucent pixels show it
-            imageNode->addChild(innerSwitch);
+            if (tiled)
+                imageNode->addChild(tileSwitch);
+            else
+                imageNode->addChild(innerSwitch);
             imageNode->addChild(gridGroup);
             imageSwitch_->addChild(true, imageNode);
         }
@@ -1953,7 +2004,7 @@ void SceneBuilder::fillSampleParams(vsg::vec4Array& out, const LoadedImage& li)
     }
     // How the samples are packed: x = bits per index (8 = one per byte, the texture is the image), y/z = the
     // image's size in pixels, which the texture no longer says once packed.
-    out.set(257, vsg::vec4(static_cast<float>(li.isIndexed() ? li.indexBits : 8), static_cast<float>(li.width),
+    out.set(257, vsg::vec4(static_cast<float>(li.isIndexed() && !needsTiling(li) ? li.indexBits : 8), static_cast<float>(li.width),
                            static_cast<float>(li.height), 0.0f));
 }
 
