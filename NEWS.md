@@ -1,8 +1,15 @@
 # NEWS
 
-## Changes since v0.1.3 (unreleased)
+## Changes since v0.1.3 (version 0.1.4)
+
+### Large files
+- Huge images are displayed through a tiled CPU/GPU path.
+- Very large PNGs load (the stb_image size cap was raised).
+- Indexed-colour PNGs keep their palette indices and are expanded through a GPU palette lookup, which saves memory.
+- The old image stays on screen under a wait cursor while a replacement loads.
 
 ### Windows and display
+- The MSVC build is fixed (new `windows-debug` preset), the MinGW build includes GDCM so the installer has the DICOM plugin, and file drops work on the embedded Vulkan window.
 - File > Export shows a Save Options dialog: JPEG quality and progressive, WebP quality or lossless, PNG compression, TIFF compression. Export can also write QOI.
 - QOI images can be opened.
 - View > Apply Embedded ICC Profile (on by default) converts JPEG, PNG, TIFF and WebP photos with a Display P3, Adobe RGB or other RGB profile to sRGB.
@@ -10,6 +17,13 @@
 - Contrast panel: a Log scale checkbox lifts dark detail; it is remembered per file.
 
 ### Viewer
+- SVG: bounding-box gradients, round-capped strokes and zoom-scaled stroke width are fixed; SVG content stays visible when Show Marks is off, and image-only SVGs get a backdrop.
+- The margin color around the image also shows around SVGs: the transparency backdrop is drawn over the SVG canvas only, like a raster image.
+- View > Background submenu: "Inside Image (Transparency)" and "Outside Image (Margin)" (Automatic, White, Black or Custom, sharing the Preferences margin color).
+- The Image Info "Sample type" row describes what the file stores, e.g. "8-bit RGB", "2-bit with color table", "16-bit grayscale" or "32-bit floating-point grayscale"; it is omitted for other formats held as plain RGBA8.
+- Balloon tooltips pick from a 7x7 neighbourhood so small marks are easy to hit, and pop down when the cursor leaves or the window loses focus.
+- Mark Browser: folding a node folds its whole subtree.
+- Transparency is preserved in PNG output.
 - View > Low Contrast (`D`) dims any image, colour or gray, so overlaid marks and contours stand out; it is remembered between sessions and adds to a file's own `$low_contrast`.
 - The Image Info dock shows the full metadata of scientific files: every DICOM tag (named, grouped, with sequences, UID names and character-set decoding), the NIfTI-1 header with its orientation, every FITS header card, the `.npy` header, and the attributes of HDF5 datasets and netCDF variables. Combined with the filter box, a long header is easy to search.
 - The Image Info dock has a filter box: type part of a key or value (or a section name such as EXIF) to narrow long property lists.
