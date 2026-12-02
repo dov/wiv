@@ -33,6 +33,7 @@
 #include "LogoPixmap.h"
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 #include <QAction>
@@ -68,6 +69,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QLabel>
 #include <QtConcurrent>
 #include <QPointer>
@@ -2020,6 +2022,63 @@ void MainWindow::prefetchNeighbours()
 }
 
 // What the workers should be decoding, most urgent first.
+// Decoded images above this are never kept speculatively (the cache holds several at once)...
+static constexpr size_t kMaxPrefetchBytes = 256u << 20;
+// ...except indexed-colour images, which are held as palette indices (1-8 bits per pixel, no RGBA) and so cost
+// a small fraction of what their size suggests - and are the huge slices worth having ready before the user steps to them.
+static constexpr size_t kMaxPrefetchIndexedBytes = 1u << 30;
+// All the neighbours prefetched at once together: a few huge slices must not fill the memory.
+static constexpr size_t kPrefetchBudgetBytes = 1280u << 20;
+
+namespace
+{
+struct DecodedSize
+{
+    size_t bytes = 0; // what the decoded image will hold resident
+    bool indexed = false;
+};
+
+// Whether `path` is a PNG that the stbimage plugin keeps as palette indices (see loadIndexedPng()): paletted
+// and without a tRNS chunk. Reads only the chunk headers up to the first IDAT.
+struct IndexedPng
+{
+    uint32_t width = 0, height = 0;
+    int bits = 8; // bits per index; below 8 they stay packed (rows padded to a byte)
+};
+std::optional<IndexedPng> indexedPngSize(const QString& path)
+{
+    if (!path.endsWith(".png", Qt::CaseInsensitive) && !path.endsWith(".apng", Qt::CaseInsensitive)) return std::nullopt;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return std::nullopt;
+    const QByteArray head = f.read(33);
+    if (head.size() != 33 || !head.startsWith("\x89PNG\r\n\x1a\n") || head.mid(12, 4) != "IHDR") return std::nullopt;
+    const auto be32 = [](const char* p) {
+        return (uint32_t(uint8_t(p[0])) << 24) | (uint32_t(uint8_t(p[1])) << 16) | (uint32_t(uint8_t(p[2])) << 8) | uint8_t(p[3]);
+    };
+    if (head[25] != 3) return std::nullopt; // not colour type 3 (palette)
+    for (int chunks = 0; chunks < 64; ++chunks) // PLTE/tRNS/etc. all come before the image data
+    {
+        const QByteArray h = f.read(8);
+        if (h.size() != 8) return std::nullopt;
+        const QByteArray type = h.mid(4, 4);
+        if (type == "tRNS") return std::nullopt;
+        if (type == "IDAT") return IndexedPng{be32(head.constData() + 16), be32(head.constData() + 20), static_cast<int>(head[24])};
+        if (type == "IEND" || !f.seek(f.pos() + be32(h.constData()) + 4)) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+// What decoding `path` will cost in memory, from its header alone; 0 bytes if that can't be told.
+DecodedSize estimateDecodedSize(const QString& path)
+{
+    if (const auto png = indexedPngSize(path))
+        return {(static_cast<size_t>(png->width) * png->bits + 7) / 8 * png->height, true}; // packed rows, as decoded
+    const QSize size = QImageReader(path).size(); // header only; invalid for formats Qt can't read
+    if (!size.isValid()) return {};
+    return {static_cast<size_t>(size.width()) * size.height() * 4, false};
+}
+} // namespace
+
 std::vector<PrefetchPool::Want> MainWindow::prefetchWanted(bool withFull) const
 {
     using Kind = PrefetchPool::Kind;
@@ -2031,11 +2090,20 @@ std::vector<PrefetchPool::Want> MainWindow::prefetchWanted(bool withFull) const
         if (!viewport_->hasPreviewOrNone(key)) wanted.push_back({key, Kind::Preview});
     }
     if (withFull)
+    {
+        size_t budget = 0; // what the neighbours wanted so far will hold, cached ones included
         for (const QString& p : prefetchWindow())
         {
             const std::string key = p.toStdString();
+            // Decoding a neighbour that is too big to cache would only be thrown away afterwards, while
+            // competing for CPU and memory bandwidth with the image the user is waiting for.
+            const DecodedSize size = estimateDecodedSize(p);
+            if (size.bytes > (size.indexed ? kMaxPrefetchIndexedBytes : kMaxPrefetchBytes)) continue;
+            if (budget + size.bytes > kPrefetchBudgetBytes) continue;
+            budget += size.bytes;
             if (!viewport_->isImageCached(key)) wanted.push_back({key, Kind::Full});
         }
+    }
     return wanted;
 }
 
@@ -2043,6 +2111,9 @@ std::vector<PrefetchPool::Want> MainWindow::prefetchWanted(bool withFull) const
 // sharpen the displayed image, and queue the full decodes still missing.
 void MainWindow::runPrefetch()
 {
+    // Decodes that finished while this thread was busy (loading the image itself) are still waiting to be
+    // delivered: take them in first, or the neighbours look uncached and get decoded a second time.
+    if (prefetchPool_) QCoreApplication::sendPostedEvents(prefetchPool_, QEvent::MetaCall);
     std::unordered_set<std::string> keepFull, keepPreview;
     if (directoryFileIndex_ >= 0)
     {
@@ -2076,8 +2147,14 @@ void MainWindow::onPrefetchReady(const QString& path, bool preview, const std::s
     }
     // Too big to hold speculatively (the cache keeps several decoded images
     // resident), or the user moved on in the meantime.
-    constexpr size_t kMaxPrefetchBytes = 256u << 20;
-    if (image->rgba.size() + image->samples.size() > kMaxPrefetchBytes || !prefetchWindow().contains(path)) return;
+    const size_t bytes = image->rgba.size() + image->samples.size();
+    const bool tooBig = bytes > (image->isIndexed() ? kMaxPrefetchIndexedBytes : kMaxPrefetchBytes);
+    if (tooBig || !prefetchWindow().contains(path))
+    {
+        spdlog::info("[perf] prefetched {} dropped ({} MB, {})", QFileInfo(path).fileName().toStdString(), bytes >> 20,
+                     tooBig ? "too big" : "no longer wanted");
+        return;
+    }
     viewport_->cachePrefetchedImage(key, std::move(*image));
 }
 
@@ -2734,8 +2811,8 @@ QString MainWindow::buildInfoText() const
                                           .arg(size->second * viewport_->pixelSize(), 0, 'g', 6)
                                           .arg(unit));
         }
-        row("Sample type", sampleTypeName(img->sampleType));
-        if (img->sampleType != WIV_SAMPLE_NONE)
+        row("Sample type", img->isIndexed() ? QString("indexed colour (%1-bit palette indices)").arg(img->indexBits) : QString(sampleTypeName(img->sampleType)));
+        if (img->sampleType != WIV_SAMPLE_NONE && !img->isIndexed())
         {
             row("min max", QString("%1 %2").arg(img->sampleMin, 0, 'g', 6).arg(img->sampleMax, 0, 'g', 6));
             const auto state = viewport_->currentContrastState();
@@ -2854,7 +2931,8 @@ void MainWindow::buildColorTableDock()
 void MainWindow::updateContrastToolsEnabled()
 {
     const giv::LoadedImage* img = viewport_->currentImage();
-    bool hasRawSamples = img && img->sampleType != WIV_SAMPLE_NONE;
+    // An indexed-colour image has nothing to stretch: its samples are palette indices.
+    bool hasRawSamples = img && img->sampleType != WIV_SAMPLE_NONE && !img->isIndexed();
     contrastAction_->setEnabled(hasRawSamples);
     colorTableAction_->setEnabled(hasRawSamples);
     // Nothing to adjust for an SVG/.giv or a plain colour image: pop the panels down.

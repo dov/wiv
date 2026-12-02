@@ -51,6 +51,20 @@ std::vector<uint8_t> displayLut(const LoadedImage& src, float contrastMin, float
 uint32_t displayRgbaAt(const LoadedImage& src, float contrastMin, float contrastMax, colormaps::Id colormapId,
                        bool colormapEnabled, size_t sampleIndex, float gamma = 1.0f, bool logScale = false);
 
+// The full RGBA8 (width*height*4) of `slice` of an indexed image, expanded through its palette (whatever the
+// index packing). Empty if `src` isn't a U8 indexed image. Allocates the whole image: gigabytes for a huge one.
+std::vector<uint8_t> paletteRgba(const LoadedImage& src, int slice = 0);
+
+// An indexed-colour image (LoadedImage::palette) carries no RGBA. This fills `image.rgba` (slice 0) from
+// the palette for the few consumers that need real pixels ($image inside an SVG/.giv); a no-op for any
+// other image or when rgba is already there. Allocates width*height*4 bytes.
+void expandPaletteToRgba(LoadedImage& image);
+
+// An indexed image of `slice` shrunk to at most dw*dh by averaging the palette colours of each covered
+// block, as tightly packed RGBA8 (the result is dw*dh*4 bytes; dw/dh are clamped to the image size).
+// Never builds the full-size RGBA. Empty if `src` isn't a U8 indexed image.
+std::vector<uint8_t> paletteBoxDownscale(const LoadedImage& src, int dw, int dh, int slice = 0);
+
 // $low_contrast: compresses RGBA bytes toward mid-gray (alpha untouched) so overlaid
 // vectors stand out. One byte value -> the matching dimmed byte.
 inline uint8_t dimByte(uint8_t v) { return static_cast<uint8_t>(64 + (v >> 1)); }

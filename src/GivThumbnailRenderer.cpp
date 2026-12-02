@@ -5,6 +5,7 @@
 
 #include "GivParser.h"
 #include "GivScene.h"
+#include "DisplayImage.h"
 #include "ImagePluginHost.h"
 #include "PathUtils.h"
 
@@ -507,7 +508,9 @@ QImage renderGivFileThumbnail(const std::string& filename, int maxSize)
         if (!std::filesystem::exists(ref)) ref = utf8ToPath(filename).parent_path() / ref;
         if (std::filesystem::exists(ref) && ImagePluginHost::isSupported(pathToUtf8(ref)))
         {
-            if (auto loaded = ImagePluginHost::load(pathToUtf8(ref)); loaded && !loaded->rgba.empty())
+            auto loaded = ImagePluginHost::load(pathToUtf8(ref));
+            if (loaded) expandPaletteToRgba(*loaded); // an indexed image comes without RGBA
+            if (loaded && !loaded->rgba.empty())
                 background = QImage(loaded->rgba.data(), loaded->width, loaded->height, loaded->width * 4,
                                     QImage::Format_RGBA8888).copy();
         }

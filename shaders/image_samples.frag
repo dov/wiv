@@ -16,6 +16,10 @@ layout(set = 0, binding = 1) uniform Params
     //    float); y: window min; z: 1/(max-min); w: offset (0.5 if max == min).
     vec4 window;
     vec4 colormap[256];
+    // x: bits per sample index when the texture holds packed palette indices (1, 2 or 4; 8 = the texture is
+    //    the image, one sample per texel); y, z: the image's size in pixels (the packed texture's width is
+    //    its row length in bytes).
+    vec4 packing;
 } params;
 
 layout(location = 0) in vec2 fragUV;
@@ -23,7 +27,19 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-    float v = texture(samplesTex, fragUV).r * params.window.x;
+    float v;
+    int bits = int(params.packing.x + 0.5);
+    if (bits < 8)
+    {
+        // Packed indices as PNG stores them: most significant bits first, each row padded to a whole byte.
+        ivec2 px = ivec2(floor(fragUV * params.packing.yz));
+        px = clamp(px, ivec2(0), ivec2(params.packing.yz) - 1);
+        int bit = px.x * bits;
+        int byteValue = int(texelFetch(samplesTex, ivec2(bit >> 3, px.y), 0).r * 255.0 + 0.5);
+        v = float((byteValue >> (8 - bits - (bit & 7))) & ((1 << bits) - 1));
+    }
+    else
+        v = texture(samplesTex, fragUV).r * params.window.x;
     float t = (v - params.window.y) * params.window.z + params.window.w;
     float x = floor(t * 255.0 + 0.5);
     int idx = x > 0.0 ? (x < 255.0 ? int(x) : 255) : 0;

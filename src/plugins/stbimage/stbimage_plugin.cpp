@@ -13,8 +13,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
+
+// Paletted PNGs (1/2/4/8-bit, no transparency) are read with libpng as palette indices, never expanded
+// to RGBA and - below 8 bits - never unpacked: a 390 Mpixel 2-bit slice is then a 97 MB index buffer
+// instead of a 1.5 GB RGBA one, and the viewer applies the palette on the GPU. Everything else, and any file libpng rejects, goes to stb.
+#if defined(WIV_HAVE_LIBPNG) && !defined(_WIN32)
+#include <csetjmp>
+#include <png.h>
+#define WIV_INDEXED_PNG 1
+#endif
 
 namespace
 {
@@ -30,6 +41,89 @@ bool hasExtension(const std::string& filename, const char* ext)
 
 } // namespace
 
+#ifdef WIV_INDEXED_PNG
+namespace
+{
+
+struct PngRead
+{
+    FILE* file = nullptr;
+    png_structp png = nullptr;
+    png_infop info = nullptr;
+    unsigned char* indices = nullptr;
+    std::vector<png_bytep> rows;
+    ~PngRead()
+    {
+        if (png) png_destroy_read_struct(&png, info ? &info : nullptr, nullptr);
+        if (file) std::fclose(file);
+        std::free(indices);
+    }
+};
+
+// Returns the image, or NULL if `filename` isn't a paletted PNG this path handles (or libpng fails on it).
+WivPluginImage* loadIndexedPng(const char* filename)
+{
+    PngRead* rd = new PngRead; // heap: it is reached from the longjmp'd error handler's frame
+    WivPluginImage* result = nullptr;
+    do
+    {
+        rd->file = std::fopen(filename, "rb");
+        if (!rd->file) break;
+        unsigned char sig[8];
+        if (std::fread(sig, 1, 8, rd->file) != 8 || png_sig_cmp(sig, 0, 8) != 0) break;
+        rd->png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+        if (!rd->png) break;
+        rd->info = png_create_info_struct(rd->png);
+        if (!rd->info) break;
+        if (setjmp(png_jmpbuf(rd->png))) break; // libpng error: fall back to stb
+
+        png_init_io(rd->png, rd->file);
+        png_set_sig_bytes(rd->png, 8);
+        png_read_info(rd->png, rd->info);
+        if (png_get_color_type(rd->png, rd->info) != PNG_COLOR_TYPE_PALETTE || png_get_valid(rd->png, rd->info, PNG_INFO_tRNS))
+            break;
+        const png_uint_32 width = png_get_image_width(rd->png, rd->info), height = png_get_image_height(rd->png, rd->info);
+        if (width == 0 || height == 0 || width > 0x7fffffffu / 4 || height > 0x7fffffffu) break;
+        png_colorp palette = nullptr;
+        int paletteSize = 0;
+        if (!png_get_PLTE(rd->png, rd->info, &palette, &paletteSize) || paletteSize < 1 || paletteSize > 256) break;
+
+        // Indices stay packed as the file stores them (1/2/4 bits, MSB first, rows padded to a byte): no
+        // png_set_packing, so a 2-bit image is a quarter of the memory and the GPU unpacks it.
+        const int bitDepth = png_get_bit_depth(rd->png, rd->info);
+        png_set_interlace_handling(rd->png);
+        png_read_update_info(rd->png, rd->info);
+        const size_t rowBytes = (static_cast<size_t>(width) * bitDepth + 7) / 8;
+        if (png_get_rowbytes(rd->png, rd->info) != rowBytes) break;
+
+        rd->indices = static_cast<unsigned char*>(std::malloc(rowBytes * height));
+        if (!rd->indices) break;
+        rd->rows.resize(height);
+        for (png_uint_32 y = 0; y < height; ++y) rd->rows[y] = rd->indices + static_cast<size_t>(y) * rowBytes;
+        png_read_image(rd->png, rd->rows.data());
+        png_read_end(rd->png, nullptr);
+
+        WivPluginImage* img = wiv_plugin::allocImage(static_cast<int>(width), static_cast<int>(height), /*withPreview=*/false);
+        img->sampleType = WIV_SAMPLE_U8;
+        img->indexBits = bitDepth;
+        img->samples = rd->indices; // freed by wiv_plugin_free_image, so no longer ours
+        rd->indices = nullptr;
+        img->palette = static_cast<unsigned char*>(std::calloc(256 * 3, 1));
+        for (int i = 0; i < paletteSize; ++i)
+        {
+            img->palette[i * 3] = palette[i].red;
+            img->palette[i * 3 + 1] = palette[i].green;
+            img->palette[i * 3 + 2] = palette[i].blue;
+        }
+        result = img;
+    } while (false);
+    delete rd;
+    return result;
+}
+
+} // namespace
+#endif
+
 extern "C" bool wiv_plugin_supports_file(const char* filename)
 {
     std::string f(filename);
@@ -42,6 +136,10 @@ extern "C" bool wiv_plugin_supports_file(const char* filename)
 
 extern "C" WivPluginImage* wiv_plugin_load_image(const char* filename, char** error_msg)
 {
+#ifdef WIV_INDEXED_PNG
+    if (hasExtension(filename, ".png") || hasExtension(filename, ".apng"))
+        if (WivPluginImage* indexed = loadIndexedPng(filename)) return indexed;
+#endif
     int width = 0, height = 0, channels = 0;
     unsigned char* pixels = stbi_load(filename, &width, &height, &channels, 4);
     if (!pixels)
@@ -51,9 +149,10 @@ extern "C" WivPluginImage* wiv_plugin_load_image(const char* filename, char** er
         return nullptr;
     }
 
-    WivPluginImage* img = wiv_plugin::allocImage(width, height);
-    std::memcpy(img->rgba, pixels, static_cast<size_t>(width) * height * 4);
-    stbi_image_free(pixels);
+    // stb allocates with plain malloc, which is what wiv_plugin_free_image() frees with, so the
+    // decoded buffer is adopted as it is instead of being copied (a multi-GB copy for huge images).
+    WivPluginImage* img = wiv_plugin::allocImage(width, height, /*withPreview=*/false);
+    img->rgba = pixels;
 
     // 16-bit grayscale PNG carries real dynamic range beyond the 8-bit
     // preview above - decode it a second time into a raw sample buffer for

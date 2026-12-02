@@ -1071,7 +1071,7 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
             if (rawSamples)
             {
                 textureData = makeSampleTexture(li);
-                sampleParams = vsg::vec4Array::create(257);
+                sampleParams = vsg::vec4Array::create(258);
                 sampleParams->properties.dataVariance = vsg::DYNAMIC_DATA;
                 fillSampleParams(*sampleParams, li);
                 if (!sampleParams_)
@@ -1113,7 +1113,8 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
             auto innerSwitch = vsg::Switch::create(); // child 0 = nearest, child 1 = linear
             for (auto& sampler : {nearestSampler, linearSampler})
             {
-                auto descriptorImage = vsg::DescriptorImage::create(sampler, textureData, 0, 0,
+                // Palette indices must never be interpolated: a blend of two indices is some other colour.
+                auto descriptorImage = vsg::DescriptorImage::create(li.isIndexed() ? nearestSampler : sampler, textureData, 0, 0,
                                                                       VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
                 vsg::Descriptors descriptors{descriptorImage};
                 if (rawSamples)
@@ -1950,6 +1951,10 @@ void SceneBuilder::fillSampleParams(vsg::vec4Array& out, const LoadedImage& li)
     for (int i = 0; i < 256; ++i)
     {
         const float r = lut ? lut[i * 3 + 0] / 255.0f : i / 255.0f;
+    // How the samples are packed: x = bits per index (8 = one per byte, the texture is the image), y/z = the
+    // image's size in pixels, which the texture no longer says once packed.
+    out.set(257, vsg::vec4(static_cast<float>(li.isIndexed() ? li.indexBits : 8), static_cast<float>(li.width),
+                           static_cast<float>(li.height), 0.0f));
         const float g = lut ? lut[i * 3 + 1] / 255.0f : i / 255.0f;
         const float b = lut ? lut[i * 3 + 2] / 255.0f : i / 255.0f;
         const auto dim = [&](float c) { return li.display.lowContrast ? 0.25f + 0.5f * c : c; };
@@ -1959,6 +1964,8 @@ void SceneBuilder::fillSampleParams(vsg::vec4Array& out, const LoadedImage& li)
 
 namespace
 {
+    // A packed indexed image (1/2/4 bits per pixel) is a texture of its padded row bytes: the shader unpacks.
+    const uint32_t texelsPerRow = li.isIndexed() ? static_cast<uint32_t>(li.indexedRowBytes()) : static_cast<uint32_t>(li.width);
 template <class Array, class T> vsg::ref_ptr<vsg::Data> makeSampleArray(const LoadedImage& li, VkFormat format)
 {
     const size_t pixels = static_cast<size_t>(li.width) * li.height;
@@ -1968,13 +1975,13 @@ template <class Array, class T> vsg::ref_ptr<vsg::Data> makeSampleArray(const Lo
     {
         // The only slice: wrap the image's own immutable buffer, zero-copy (see the RGBA case in build()).
         properties.allocatorType = vsg::ALLOCATOR_TYPE_NO_DELETE;
-        auto data = Array::create(static_cast<uint32_t>(li.width), static_cast<uint32_t>(li.height), const_cast<T*>(base), properties);
+        auto data = Array::create(texelsPerRow, static_cast<uint32_t>(li.height), const_cast<T*>(base), properties);
         data->setValue("pixels", li.samples.owner());
         return data;
     }
     // A volume: one owned, rewritable slice - stepping slices copies the next one in (see setSampleSlice()).
     properties.dataVariance = vsg::DYNAMIC_DATA;
-    auto data = Array::create(static_cast<uint32_t>(li.width), static_cast<uint32_t>(li.height), properties);
+    auto data = Array::create(texelsPerRow, static_cast<uint32_t>(li.height), properties);
     const int slice = std::clamp(li.display.slice, 0, li.depth - 1);
     std::memcpy(data->dataPointer(), base + pixels * static_cast<size_t>(slice), pixels * sizeof(T));
     return data;
@@ -1995,7 +2002,7 @@ bool SceneBuilder::setSampleSlice(const LoadedImage& li)
 {
     if (!sampleTexture_ || li.depth <= 1) return false;
     const size_t elem = li.sampleType == WIV_SAMPLE_U16 ? 2 : (li.sampleType == WIV_SAMPLE_FLOAT ? 4 : 1);
-    const size_t bytes = static_cast<size_t>(li.width) * li.height * elem;
+    const size_t bytes = li.isIndexed() ? li.indexedRowBytes() * li.height : static_cast<size_t>(li.width) * li.height * elem;
     if (sampleTexture_->dataSize() != bytes) return false;
     const int slice = std::clamp(li.display.slice, 0, li.depth - 1);
     std::memcpy(sampleTexture_->dataPointer(), li.samples.data() + bytes * static_cast<size_t>(slice), bytes);

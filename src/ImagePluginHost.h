@@ -74,6 +74,26 @@ struct MetadataEntry
     std::string value;
 };
 
+// Bytes in one row of `width` palette indices of `bits` bits each (1/2/4: packed MSB-first, padded to a byte).
+inline size_t indexRowBytes(int width, int bits) { return (static_cast<size_t>(width) * static_cast<size_t>(bits) + 7) / 8; }
+
+// Unpacks `width` indices of `bits` bits from one packed row into one byte each.
+inline void unpackIndexRow(const uint8_t* row, int width, int bits, uint8_t* out)
+{
+    if (bits >= 8)
+    {
+        for (int x = 0; x < width; ++x) out[x] = row[x];
+        return;
+    }
+    const int perByte = 8 / bits;
+    const unsigned mask = (1u << bits) - 1;
+    for (int x = 0; x < width; ++x)
+    {
+        const unsigned byte = row[x / perByte];
+        out[x] = static_cast<uint8_t>((byte >> (8 - bits - (x % perByte) * bits)) & mask);
+    }
+}
+
 struct LoadedImage
 {
     int width = 0;
@@ -85,6 +105,30 @@ struct LoadedImage
     // images with no raw dynamic range beyond the RGBA8 preview above.
     WivSampleType sampleType = WIV_SAMPLE_NONE;
     PixelBuffer samples; // width*height*depth samples, slice-major
+    // Non-empty (256*3 RGB bytes) for an indexed-colour image: `samples` (U8) are then
+    // palette indices, `rgba` is empty, and the GPU shows the image through this table
+    // (see displayLut()). Anything that needs real pixels calls expandPaletteToRgba().
+    std::vector<uint8_t> palette;
+    bool isIndexed() const { return !palette.empty(); }
+    // Bits per index in `samples` of an indexed image: 8, or 1/2/4 when packed as PNG stores it (rows padded to
+    // a byte; see WivPluginImage::indexBits). Always 8 for anything that isn't indexed.
+    int indexBits = 8;
+    size_t indexedRowBytes() const { return indexRowBytes(width, indexBits); }
+    // The palette index of pixel (x, y) of `slice` (whatever the packing); no bounds check.
+    uint8_t indexAt(int x, int y, int slice = 0) const
+    {
+        const uint8_t* row = samples.data() + (static_cast<size_t>(slice) * height + y) * indexedRowBytes();
+        if (indexBits >= 8) return row[x];
+        const int perByte = 8 / indexBits;
+        return static_cast<uint8_t>((row[x / perByte] >> (8 - indexBits - (x % perByte) * indexBits)) & ((1u << indexBits) - 1));
+    }
+    // Same, for a flat pixel number into the slice-major image (slice*width*height + y*width + x).
+    uint8_t indexAtFlat(size_t pixel) const
+    {
+        const size_t plane = static_cast<size_t>(width) * height;
+        const size_t slice = pixel / plane, inPlane = pixel % plane;
+        return indexAt(static_cast<int>(inPlane % width), static_cast<int>(inPlane / width), static_cast<int>(slice));
+    }
     float sampleMin = 0.0f; // full-volume scan, computed once at load
     float sampleMax = 0.0f;
 

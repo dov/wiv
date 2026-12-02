@@ -207,12 +207,24 @@ bool svgNeedsSceneRenderer(const QString& path)
     return false;
 }
 
+// An indexed-colour image (palette indices, no RGBA) shrunk to fit maxSize x maxSize by averaging its
+// palette colours, without ever building the full-size RGBA (gigabytes for a huge slice).
+QImage indexedThumbnail(const giv::LoadedImage& image, int maxSize)
+{
+    const double fit = std::min(1.0, static_cast<double>(maxSize) / std::max(image.width, image.height));
+    const int w = std::max(1, static_cast<int>(image.width * fit)), h = std::max(1, static_cast<int>(image.height * fit));
+    const std::vector<unsigned char> small = giv::paletteBoxDownscale(image, w, h);
+    if (small.empty()) return QImage();
+    return QImage(small.data(), w, h, w * 4, QImage::Format_RGBA8888).copy();
+}
+
 // Decodes any raster format wiv's plugin host can read into a thumbnail-
 // sized QImage.
 QImage decodeRasterThumbnail(const QString& path)
 {
     auto loaded = giv::ImagePluginHost::load(path.toStdString());
     if (!loaded) return QImage();
+    if (loaded->isIndexed()) return indexedThumbnail(*loaded, kThumbnailDecodeSize);
 
     // Raw-sample images (FITS, 16-bit, float...) are shown by the viewer through
     // a contrast window that starts at sampleMin..sampleMax; the plugin's RGBA8
@@ -324,6 +336,12 @@ QImage renderContrastThumbnail(const QString& path, float min, float max, int co
     auto loaded = giv::ImagePluginHost::load(path.toStdString());
     if (!loaded || loaded->sampleType == WIV_SAMPLE_NONE || loaded->width <= 0 || loaded->height <= 0) return QImage();
     if (colormapId < 0 || colormapId >= static_cast<int>(giv::colormaps::Id::Count)) return QImage();
+    if (loaded->isIndexed()) // the palette is the image's colour: contrast and colormap don't apply
+    {
+        const QImage thumb = indexedThumbnail(*loaded, kThumbnailDecodeSize);
+        if (!thumb.isNull()) saveCachedThumbnail(path, thumb);
+        return thumb;
+    }
     giv::PixelBuffer rgba;
     giv::renderDisplayRgba(*loaded, min, max, static_cast<giv::colormaps::Id>(colormapId), colormapEnabled, rgba, 0, gamma, logScale);
     QImage full(rgba.data(), loaded->width, loaded->height, loaded->width * 4, QImage::Format_RGBA8888);

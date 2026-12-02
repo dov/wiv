@@ -24,6 +24,13 @@ endfunction()
 
 wiv_add_plugin(stbimage stbimage/stbimage_plugin.cpp)
 target_include_directories(wiv_plugin_stbimage PRIVATE ${CMAKE_SOURCE_DIR}/third_party)
+# libpng reads paletted PNGs as indices instead of stb's RGBA expansion (see stbimage_plugin.cpp);
+# without it they are decoded by stb as before.
+find_package(PNG)
+if(PNG_FOUND)
+  target_link_libraries(wiv_plugin_stbimage PRIVATE PNG::PNG)
+  target_compile_definitions(wiv_plugin_stbimage PRIVATE WIV_HAVE_LIBPNG)
+endif()
 
 # Takes over JPEG decoding from stbimage (see jpegturbo_plugin.cpp's doc
 # comment for why: SIMD-accelerated decode matters for $image cycling's

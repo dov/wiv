@@ -23,7 +23,7 @@ void ColorMapBar::paintEvent(QPaintEvent*)
     p.fillRect(rect(), palette().window());
 
     const giv::LoadedImage* img = viewport_->currentImage();
-    if (!img || img->sampleType == WIV_SAMPLE_NONE) return;
+    if (!img || img->sampleType == WIV_SAMPLE_NONE || img->isIndexed()) return; // an indexed image has no ramp to show
 
     const auto state = viewport_->currentContrastState();
     const uint8_t* lut = state.colormapEnabled ? giv::colormaps::lut(state.colormapId) : nullptr;
