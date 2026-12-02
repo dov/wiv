@@ -26,4 +26,9 @@ bool installFileDropTarget(QWidget* window, std::function<void(QStringList)> onD
 // target is ever asked.
 bool installFileDropTarget(WId window, std::function<void(QStringList)> onDrop);
 
+// Registers the drop target on every native child window of `window` that exists right now (the embedded Vulkan
+// window and its container). Found through Win32 rather than QWidget::winId(): calling winId() on the container
+// or the Vulkan window makes Qt turn them into native windows, which left the Vulkan canvas blank.
+void installFileDropTargetOnChildren(QWidget* window, std::function<void(QStringList)> onDrop);
+
 } // namespace givqt
