@@ -1475,6 +1475,9 @@ bool loadSvgFile(const std::string& filename, SceneData& scene, std::string& err
         }
     }
 
+    scene.svgCanvasW = svg->width;
+    scene.svgCanvasH = svg->height;
+
     if (dom)
     {
         SvgAnimation probe(*dom);

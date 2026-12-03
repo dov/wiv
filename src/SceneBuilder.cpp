@@ -973,11 +973,18 @@ vsg::ref_ptr<vsg::Group> SceneBuilder::build(const SceneData& scene, const std::
         return group;
     };
 
-    // An SVG has no image to put it under: cover the whole canvas instead.
-    // +-1e30 corners are checker.vert's "fill the viewport" sentinel.
+    // An SVG has no image to put it under: cover its canvas rectangle instead
+    // (same placement as a raster image's), so the margin around it stays the
+    // margin color. Without a known canvas, fall back to the whole viewport
+    // (+-1e30 corners are checker.vert's "fill the viewport" sentinel).
     if (images.empty() &&
         std::any_of(scene.datasets.begin(), scene.datasets.end(), [](const Dataset& ds) { return ds.fromSvg; }))
-        root->addChild(makeCheckerGroup(-1e30f, -1e30f, 1e30f, 1e30f));
+    {
+        if (scene.svgCanvasW > 0 && scene.svgCanvasH > 0)
+            root->addChild(makeCheckerGroup(0.0f, 0.0f, static_cast<float>(scene.svgCanvasW), -static_cast<float>(scene.svgCanvasH)));
+        else
+            root->addChild(makeCheckerGroup(-1e30f, -1e30f, 1e30f, 1e30f));
+    }
 
     // -------------------------------------------------------------
     // Image batch ($image references) - added first so vector data

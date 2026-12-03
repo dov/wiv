@@ -206,6 +206,9 @@ struct SceneData
     // frameCount is 0 for a file without $frame. $fps sets the playback rate;
     // nullopt = the viewer's default.
     int frameCount = 0;
+    // SVG canvas size in px (0 = not an SVG): the transparency backdrop covers just this
+    // rectangle, like a raster image's, so the margin around it stays the margin color.
+    double svgCanvasW = 0, svgCanvasH = 0;
     // When set, the frame-tagged datasets are generated on demand (see
     // FrameProvider); `datasets` then holds only frame 0's at load time.
     std::shared_ptr<FrameProvider> frameProvider;
