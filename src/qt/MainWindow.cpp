@@ -82,6 +82,7 @@
 #include <QStyle>
 #include <QRadioButton>
 #include <QPushButton>
+#include <QColorDialog>
 #include <QSettings>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -643,10 +644,12 @@ void MainWindow::buildMenus()
         reloadFiles();
     });
 
-    // What shows behind translucent pixels of an image or SVG (not .giv files).
+    // View > Background: what shows behind translucent pixels of an image or SVG, and the margin
+    // around it (neither applies to .giv files, which keep their own $background).
+    auto* backgroundMenu = viewMenu->addMenu("Background");
     {
         using TB = VulkanViewport::TransparencyBackground;
-        auto* menu = viewMenu->addMenu("Transparency Background");
+        auto* menu = backgroundMenu->addMenu("Inside Image (Transparency)");
         auto* group = new QActionGroup(this);
         const std::pair<const char*, TB> modes[] = {
             {"Checkerboard", TB::Checkerboard}, {"Theme Color", TB::Theme},         {"Preferences Color", TB::Preferences},
@@ -691,6 +694,46 @@ void MainWindow::buildMenus()
             actions[next]->trigger();
         });
         cycle->setShortcut(QKeySequence("Shift+B"));
+    }
+
+    // The margin around the image / SVG: the same setting as Preferences > Margin Color.
+    {
+        auto* menu = backgroundMenu->addMenu("Outside Image (Margin)");
+        auto* group = new QActionGroup(this);
+        auto* autoAct = menu->addAction("Automatic (gray)");
+        auto* whiteAct = menu->addAction("White");
+        auto* blackAct = menu->addAction("Black");
+        auto* customAct = menu->addAction("Custom...");
+        for (auto* a : {autoAct, whiteAct, blackAct, customAct})
+        {
+            a->setCheckable(true);
+            a->setActionGroup(group);
+        }
+        // Checks follow the saved color, which Preferences can also change.
+        auto sync = [=]() {
+            const QColor c = PreferencesDialog::loadMarginColor();
+            if (!c.isValid()) autoAct->setChecked(true);
+            else if (c == QColor(Qt::white)) whiteAct->setChecked(true);
+            else if (c == QColor(Qt::black)) blackAct->setChecked(true);
+            else customAct->setChecked(true);
+        };
+        sync();
+        connect(menu, &QMenu::aboutToShow, this, sync);
+        auto apply = [this, sync](const QColor& c) {
+            PreferencesDialog::saveMarginColor(c);
+            viewport_->setMarginColor(c);
+            sync();
+        };
+        connect(autoAct, &QAction::triggered, this, [apply]() { apply(QColor()); });
+        connect(whiteAct, &QAction::triggered, this, [apply]() { apply(QColor(Qt::white)); });
+        connect(blackAct, &QAction::triggered, this, [apply]() { apply(QColor(Qt::black)); });
+        connect(customAct, &QAction::triggered, this, [this, apply, sync]() {
+            QColor start = PreferencesDialog::loadMarginColor();
+            if (!start.isValid()) start = QColor(128, 128, 128);
+            const QColor c = QColorDialog::getColor(start, this, "Margin Color");
+            if (c.isValid()) apply(c);
+            else sync();
+        });
     }
 
     pixelGridAction_ = viewMenu->addAction("Pixel Grid", viewport_, &VulkanViewport::toggleShowPixelGrid);
@@ -2762,11 +2805,123 @@ const char* sampleTypeName(WivSampleType t)
 {
     switch (t)
     {
-        case WIV_SAMPLE_U8: return "uint8";
-        case WIV_SAMPLE_U16: return "uint16";
-        case WIV_SAMPLE_FLOAT: return "float32";
-        default: return "none (RGBA8 only)";
+        case WIV_SAMPLE_U8: return "8-bit grayscale";
+        case WIV_SAMPLE_U16: return "16-bit grayscale";
+        case WIV_SAMPLE_FLOAT: return "32-bit floating-point grayscale";
+        default: return "RGBA8";
     }
+}
+
+// What a PNG file stores, from its IHDR (e.g. "2-bit with color table"); empty if `path` isn't a readable PNG.
+QString pngSourceDescription(const QString& path)
+{
+    if (!path.endsWith(".png", Qt::CaseInsensitive) && !path.endsWith(".apng", Qt::CaseInsensitive)) return QString();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    const QByteArray head = f.read(26);
+    if (head.size() != 26 || !head.startsWith("\x89PNG\r\n\x1a\n") || head.mid(12, 4) != "IHDR") return QString();
+    const int bits = uint8_t(head[24]);
+    switch (uint8_t(head[25]))
+    {
+        case 0: return QString("%1-bit grayscale").arg(bits);
+        case 2: return QString("%1-bit RGB").arg(bits);
+        case 3: return QString("%1-bit with color table").arg(bits);
+        case 4: return QString("%1-bit grayscale + alpha").arg(bits);
+        case 6: return QString("%1-bit RGBA").arg(bits);
+    }
+    return QString();
+}
+
+// What a JPEG file stores, from its SOF segment (e.g. "8-bit RGB"); empty if `path` isn't a readable JPEG.
+QString jpegSourceDescription(const QString& path)
+{
+    if (!path.endsWith(".jpg", Qt::CaseInsensitive) && !path.endsWith(".jpeg", Qt::CaseInsensitive)) return QString();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    const QByteArray head = f.read(256 * 1024); // the SOF segment precedes the scan data, normally within the first few KB
+    auto u8 = [&](int i) { return i < head.size() ? uint8_t(head[i]) : 0; };
+    if (u8(0) != 0xFF || u8(1) != 0xD8) return QString();
+    int i = 2;
+    while (i + 4 <= head.size())
+    {
+        if (u8(i) != 0xFF)
+        {
+            ++i;
+            continue;
+        }
+        const int marker = u8(i + 1);
+        if (marker == 0xFF)
+        {
+            ++i;
+            continue;
+        }
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8))
+        {
+            i += 2;
+            continue;
+        }
+        const int len = (u8(i + 2) << 8) | u8(i + 3);
+        if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
+        {
+            const int bits = u8(i + 4), comps = u8(i + 9);
+            switch (comps)
+            {
+                case 1: return QString("%1-bit grayscale").arg(bits);
+                case 3: return QString("%1-bit RGB").arg(bits);
+                case 4: return QString("%1-bit CMYK").arg(bits);
+            }
+            return QString();
+        }
+        if (marker == 0xDA) break; // start of scan: no SOF found
+        i += 2 + len;
+    }
+    return QString();
+}
+
+// What a BMP file stores, from its DIB header (e.g. "8-bit with color table"); empty if `path` isn't a readable BMP.
+QString bmpSourceDescription(const QString& path)
+{
+    if (!path.endsWith(".bmp", Qt::CaseInsensitive) && !path.endsWith(".dib", Qt::CaseInsensitive)) return QString();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    const QByteArray h = f.read(70);
+    auto u8 = [&](int i) { return i < h.size() ? uint8_t(h[i]) : 0; };
+    auto u16 = [&](int i) { return u8(i) | (u8(i + 1) << 8); };
+    auto u32 = [&](int i) { return uint32_t(u16(i)) | (uint32_t(u16(i + 2)) << 16); };
+    if (h.size() < 26 || h[0] != 'B' || h[1] != 'M') return QString();
+    const uint32_t dibSize = u32(14);
+    const int bits = dibSize == 12 ? u16(24) : u16(28); // OS/2 core header vs. BITMAPINFOHEADER and later
+    if (bits <= 0) return QString();
+    if (bits <= 8) return QString("%1-bit with color table").arg(bits);
+    if (bits == 32)
+    {
+        const bool alpha = dibSize >= 108 ? u32(66) != 0 : (dibSize >= 40 && u32(30) == 6); // alpha mask / BI_ALPHABITFIELDS
+        return alpha ? "32-bit RGBA" : "32-bit RGB";
+    }
+    return QString("%1-bit RGB").arg(bits);
+}
+
+// What a GIF file stores: always a color table (the global one when present).
+QString gifSourceDescription(const QString& path)
+{
+    if (!path.endsWith(".gif", Qt::CaseInsensitive)) return QString();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return QString();
+    const QByteArray h = f.read(11);
+    if (h.size() != 11 || !h.startsWith("GIF8")) return QString();
+    const uint8_t packed = uint8_t(h[10]);
+    if (packed & 0x80) return QString("%1-bit with color table").arg((packed & 7) + 1);
+    return "with color table"; // only per-frame tables
+}
+
+// A description of how the file itself stores its samples, for the formats we can read it from.
+QString fileSampleDescription(const QString& path)
+{
+    QString d = pngSourceDescription(path);
+    if (d.isEmpty()) d = jpegSourceDescription(path);
+    if (d.isEmpty()) d = bmpSourceDescription(path);
+    if (d.isEmpty()) d = gifSourceDescription(path);
+    return d;
 }
 }
 
@@ -2815,7 +2970,18 @@ QString MainWindow::buildInfoText() const
                                           .arg(size->second * viewport_->pixelSize(), 0, 'g', 6)
                                           .arg(unit));
         }
-        row("Sample type", img->isIndexed() ? QString("indexed colour (%1-bit palette indices)").arg(img->indexBits) : QString(sampleTypeName(img->sampleType)));
+        {
+            // Describe what the file stores, not how wiv holds it (plain RGBA8 is an internal detail):
+            // for those images the row appears only when the file's own format can be read.
+            QString sampleType;
+            if (img->isIndexed())
+                sampleType = QString("%1-bit with color table").arg(img->indexBits);
+            else if (img->sampleType == WIV_SAMPLE_NONE)
+                sampleType = fileSampleDescription(path);
+            else
+                sampleType = sampleTypeName(img->sampleType);
+            if (!sampleType.isEmpty()) row("Sample type", sampleType);
+        }
         if (img->sampleType != WIV_SAMPLE_NONE && !img->isIndexed())
         {
             row("min max", QString("%1 %2").arg(img->sampleMin, 0, 'g', 6).arg(img->sampleMax, 0, 'g', 6));

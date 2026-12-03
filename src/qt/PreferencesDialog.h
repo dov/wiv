@@ -42,6 +42,7 @@ public:
     static QColor loadBackgroundColor();
     // Margin around a raster image / SVG; an invalid color means automatic (theme-aware grey).
     static QColor loadMarginColor();
+    static void saveMarginColor(const QColor& color); // invalid = automatic
     static int loadMsaaSamples();
     static MouseSettings loadMouseSettings();
     static NavigationView loadNavigationView();

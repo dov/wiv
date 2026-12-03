@@ -47,6 +47,15 @@ QColor PreferencesDialog::loadBackgroundColor()
     return s.value("backgroundColor", QColor(Qt::white)).value<QColor>();
 }
 
+void PreferencesDialog::saveMarginColor(const QColor& color)
+{
+    auto s = settings();
+    if (color.isValid())
+        s.setValue("marginColor", color);
+    else
+        s.remove("marginColor");
+}
+
 QColor PreferencesDialog::loadMarginColor()
 {
     auto s = settings();
