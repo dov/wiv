@@ -172,5 +172,25 @@ extern "C" WivPluginImage* wiv_plugin_load_image(const char* filename, char** er
             stbi_image_free(samples16);
     }
 
+    // 8-bit gray stored as RGB/RGBA (or as plain gray/gray+alpha, which stb has expanded to RGBA above) is
+    // really single-channel: give it raw samples too, so Contrast and Color Table work on it. Only when
+    // every pixel has R == G == B and is opaque - alpha would be lost in a sample buffer.
+    if (img->sampleType == WIV_SAMPLE_NONE)
+    {
+        const size_t count = static_cast<size_t>(width) * height;
+        size_t i = 0;
+        for (; i < count; ++i)
+        {
+            const unsigned char* px = pixels + i * 4;
+            if (px[0] != px[1] || px[0] != px[2] || px[3] != 255) break;
+        }
+        if (i == count)
+        {
+            wiv_plugin::allocSamples(img, WIV_SAMPLE_U8);
+            auto* dst = static_cast<unsigned char*>(img->samples);
+            for (size_t k = 0; k < count; ++k) dst[k] = pixels[k * 4];
+        }
+    }
+
     return img;
 }
