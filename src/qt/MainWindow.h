@@ -150,6 +150,7 @@ private:
     QAction* showImageAction_ = nullptr;
     QAction* colorMapBarAction_ = nullptr;
     QAction* autoContrastAction_ = nullptr;
+    bool reloading_ = false; // inside reloadFiles(): the status line says "refreshed"
     QAction* autoReloadAction_ = nullptr;
     ColorMapBar* colorMapBar_ = nullptr;
     QTimer* autoReloadTimer_ = nullptr;

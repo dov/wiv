@@ -139,6 +139,13 @@ public:
         imageCache_.retain(keepFull);
         previewCache_.retain(keepPreview);
     }
+    // Forgets every decoded image and preview, so the next load decodes from disk (File > Reload).
+    void dropCachedImages()
+    {
+        imageCache_.retain({});
+        previewCache_.retain({});
+        noPreview_.clear();
+    }
     // Low-resolution previews decoded ahead of time by the prefetcher (see
     // ImagePluginHost::loadPreview()); cheap enough to show while keys are
     // being held down. A file known to have none is remembered too.

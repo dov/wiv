@@ -391,8 +391,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         // mouse move.
         const QString where = statusLineText();
         infoLabel_->setText(QString("Loading %1").arg(label) + (where.isEmpty() ? QString() : "  " + where));
-        QString changed = count > 1 ? QString("Image changed to %1 (%2/%3)").arg(baseName).arg(index + 1).arg(count)
-                                    : QString("Image changed to %1").arg(baseName);
+        const QString verb = reloading_ ? "Image refreshed:" : "Image changed to";
+        QString changed = count > 1 ? QString("%1 %2 (%3/%4)").arg(verb, baseName).arg(index + 1).arg(count)
+                                    : QString("%1 %2").arg(verb, baseName);
         if (!lastPageText_.isEmpty()) changed += "  " + lastPageText_;
         if (!lastSliceText_.isEmpty()) changed += "  " + lastSliceText_;
         statusBar()->showMessage(changed, 3000);
@@ -2304,7 +2305,11 @@ void MainWindow::reloadFiles()
 {
     if (lastPaths_.empty()) return;
     spdlog::info("User invoked File > Reload");
+    // The decode caches are keyed by path: without this a reload shows the stale cached pixels.
+    viewport_->dropCachedImages();
+    reloading_ = true;
     loadFilesInternal(lastPaths_);
+    reloading_ = false;
 }
 
 void MainWindow::updateDirectoryFileList(const std::vector<std::string>& paths)
